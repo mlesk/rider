@@ -293,7 +293,7 @@ export class Race {
           this.state = 'run'; this.t = 0; this.input.started = true; this.input.gear = Math.max(this.input.gear, 2.5);
           for (const r of this.racers) r.go = true;
           setTimeout(() => { this.big.style.opacity = 0; }, 700);
-          setTimeout(() => { if (this.state === 'run') this.toast(this.nem ? `${this.nem} beat you last leg - get even` : 'Slides, drafts, gaps and air tricks charge BOOST - flick mid-air for a trick, tap to boost'); }, 1800);
+          setTimeout(() => { if (this.state === 'run') this.toast(this.nem ? `${this.nem} beat you last leg - get even` : 'Slides, drafts, jumps and air tricks charge BOOST - flick mid-air for a trick, tap to boost'); }, 1800);
         }
       }
     } else if (this.state === 'run') {
@@ -798,7 +798,7 @@ export class Race {
       + `<div class="mnext">${mi === 0 ? 'ACE TIME - unbeatable riding' : `${(this.t - M[tgt][1]).toFixed(1)} s from <b style="color:${M[tgt][2]}">${M[tgt][0]}</b> - retry?`}${best < 9 && best < (mi < 0 ? 9 : mi) ? ` · course best ${M[best][0].toLowerCase()}` : ''}</div>`;
     this.medalIdx = mi;
     const sx = this.res.querySelector('.extras');
-    if (sx) sx.innerHTML = `Shortcuts <b>${this.shortClean}/${this.shortTaken}</b>${this.shortFell ? ` (${this.shortFell} short)` : ''} · Tricks <b>${this.tricks}</b>${this.bails ? ` · ${this.bails} bailed` : ''} · Near misses <b>${this.nearMiss}</b>`;
+    if (sx) sx.innerHTML = `${this.shortTaken ? `Shortcuts <b>${this.shortClean}/${this.shortTaken}</b>${this.shortFell ? ` (${this.shortFell} short)` : ''} · ` : ''}Tricks <b>${this.tricks}</b>${this.bails ? ` · ${this.bails} bailed` : ''} · Near misses <b>${this.nearMiss}</b>`;
     // lifetime points unlock bike paint
     { const b0 = bank(), b1 = b0 + me.pts + tourBonus; store.set('bank', b1); const un = PAINTS.filter((x) => x[1] > b0 && x[1] <= b1).map((x) => x[0]); const nx = PAINTS.find((x) => x[1] > b1);
       extraNote += `<br>Lifetime <b>${b1}</b>${un.length ? ` · <b>Unlocked ${un.join(', ')} paint!</b>` : nx ? ` · ${nx[1] - b1} to ${nx[0]} paint` : ''}`; }

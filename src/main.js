@@ -261,7 +261,8 @@ function updateTop(dt) {
 // ---- fixed-timestep simulation: physics always advances in equal 1/120 s steps, so jumps and collisions
 // behave the same on every phone; the camera is interpolated between the last two steps for smooth rendering
 const H = 1 / 120;
-let simAcc = 0, timeScale = 1, slowHold = false;
+let simAcc = 0, timeScale = 1, slowHold = false, camQInit = false;
+const camQPrev = new THREE.Quaternion(), camQLast = new THREE.Quaternion();
 const camPrev = new THREE.Vector3(), camLast = new THREE.Vector3();
 function simStep(h) {
   timeAcc += h;
@@ -277,14 +278,15 @@ function chaseCam(dt) {
   if (!chase || !ready) { me.g.visible = false; return; }
   const p = camera.position, eyeY = p.y - player.eye - player.dip, fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
   me.mirror(player, field, dt, p.x, eyeY, p.z);
-  _v.set(p.x - fx * 4.4, eyeY + 2.05, p.z - fz * 4.4);
+  // close behind and locked to your heading (no swing lag), so the bars still do exactly what you see; only height is smoothed
+  _v.set(p.x - fx * 2.8, eyeY + 1.72, p.z - fz * 2.8);
   if (!camInit) { camPos.copy(_v); camInit = true; }
-  camPos.lerp(_v, 1 - Math.exp(-9 * dt));
-  const gy = field.height(camPos.x, camPos.z) + 0.7; if (camPos.y < gy) camPos.y = gy;
-  camLook.set(p.x + fx * 4, eyeY + 1.0, p.z + fz * 4);
+  camPos.x = _v.x; camPos.z = _v.z; camPos.y += (_v.y - camPos.y) * (1 - Math.exp(-14 * dt));
+  const gy = field.height(camPos.x, camPos.z) + 0.6; if (camPos.y < gy) camPos.y = gy;
+  camLook.set(p.x + fx * 9, eyeY + 0.9, p.z + fz * 9);
   const sh = (player.trauma || 0) ** 2;
   camera.position.copy(camPos); camera.lookAt(camLook);
-  camera.rotation.z += sh * 0.05 * Math.sin(timeAcc * 31) - (player.leanS || 0) * 0.25;
+  camera.rotation.z += sh * 0.04 * Math.sin(timeAcc * 31);
 }
 
 // ---- effects: tyre spray, landing dust, mud, rivals' dust trails, suspension hits ----
@@ -346,15 +348,17 @@ function frame() {
   if (ready) {
     // hit-stop: the simulation holds for a beat on a hard impact (the screen keeps rendering)
     // slow motion over big air (a shortcut gap, or mid-trick high off the ground): the race clock runs on sim time, so it costs nothing
-    { const hAb = player.pos.y - field.height(player.pos.x, player.pos.z), big = !player.grounded && hAb > 1.7 && (player.trick || (player.branch && field.gapDeck(player.pos.z) > -1e8));
+    { const hAb = player.pos.y - field.height(player.pos.x, player.pos.z), big = !player.grounded && hAb > 1.7 && !!player.trick;
       if (big) slowHold = true; else if (player.grounded) slowHold = false;
       timeScale += ((slowHold && (!debug || params.has('slowmo')) ? 0.58 : 1) - timeScale) * Math.min(1, dt * (slowHold ? 10 : 6)); }
     if ((player.hitStop || 0) > 0) player.hitStop -= dt; else simAcc += dt * timeScale;
     let steps = 0;
     if (!camLast.lengthSq()) { camLast.copy(camera.position); camPrev.copy(camera.position); }
-    while (simAcc >= H && steps < 8) { camPrev.copy(camLast); simStep(H); camLast.copy(camera.position); simAcc -= H; steps++; }
+    if (!camQInit) { camQLast.copy(camera.quaternion); camQPrev.copy(camera.quaternion); camQInit = true; }
+    while (simAcc >= H && steps < 8) { camPrev.copy(camLast); camQPrev.copy(camQLast); simStep(H); camLast.copy(camera.position); camQLast.copy(camera.quaternion); simAcc -= H; steps++; }
     if (steps === 8) simAcc = 0;
     camera.position.lerpVectors(camPrev, camLast, simAcc / H);
+    camera.quaternion.slerpQuaternions(camQPrev, camQLast, simAcc / H);   // the view turns smoothly between physics steps too, not in 120 Hz jumps
     chaseCam(dt);
     world.update(player.pos.x, player.pos.z, 5);
     grass.update(player.pos.x, player.pos.z, 2);

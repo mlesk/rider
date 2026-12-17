@@ -96,7 +96,7 @@ export class Player {
   /** a knock: lose some speed and wobble, but keep rolling */
   bump(k = 0.6) {
     this.vel.x *= 0.15; this.vel.z *= 0.15; this.wobble = Math.max(this.wobble || 0, 0.6 + 0.4 * k);   // an obstacle takes ~85% of your speed
-    this.trauma = Math.min(1, (this.trauma || 0) + 0.45 + 0.35 * k); this.hitStop = 0.07; this.iframes = 0.6; this.bumpFx = k;   // impact: shake, a beat of hit-stop, brief immunity
+    this.trauma = Math.min(1, (this.trauma || 0) + 0.45 + 0.35 * k); this.hitStop = k >= 0.7 ? 0.035 : 0; this.iframes = 0.6; this.bumpFx = k;   // impact: shake, a beat of hit-stop, brief immunity
     this.dipV -= 1.2 + k; this.audio?.crash(k * 0.6); this.onHit?.(k * 0.6);
   }
 
@@ -225,8 +225,14 @@ export class Player {
             else s = lerp(s, -Math.min(2.2, brk * 2.4), 1 - Math.exp(-6 * dt));      // stopped: ease into a slow roll back
           } else if (s < 0) s = Math.min(0, s + 6 * dt);
         }
+        if (this.slideOut) {   // across the line: a hockey stop. The bike kicks sideways and scrubs to a halt in about a second
+          s = Math.max(0, s - 16 * dt);
+          if (!this._soSide) { this._soSide = (this.steerS || 0) > 0.05 ? 1 : (this.steerS || 0) < -0.05 ? -1 : 1; this._soYaw = 0; }
+          if (s > 1.2 && this._soYaw < 0.8) { const d = 1.6 * dt; this.yaw -= this._soSide * d; this._soYaw += d; }
+          if (s > 1.5 && this._t - (this._skid || 0) > 0.09) { this._skid = this._t; this.audio?.skid(Math.min(1, 0.4 + s / 14)); }
+        } else this._soSide = 0;
         s = clamp(s, -2.4, 25);
-        const lat = this.vel.x * rx + this.vel.z * rz, latK = Math.exp(-(9 - 8.1 * (this.drift || 0)) * dt);   // sideways scrub when you turn hard
+        const lat = this.vel.x * rx + this.vel.z * rz, latK = Math.exp(-(this.slideOut ? 5 : 9 - 8.1 * (this.drift || 0)) * dt);   // sideways scrub when you turn hard
         this.vel.x = fx * s + rx * lat * latK; this.vel.z = fz * s + rz * lat * latK;
         // sliding: the old heading's momentum is kept as sideways speed, so the tail swings round
         const dd = this.drift || 0;

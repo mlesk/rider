@@ -213,7 +213,9 @@ export class Terrain {
   recycle(g) { (this.pool || (this.pool = [])).length < 40 ? this.pool.push(g) : g.dispose(); }
 
   /** returns { group, minH, maxH } */
-  buildChunk(cx, cz) {
+  buildChunk(cx, cz) { const g = this.buildChunkGen(cx, cz); let r; while (!(r = g.next()).done); return r.value; }
+  /** the same, in slices: yields every few rows so streaming a chunk never stalls a frame */
+  *buildChunkGen(cx, cz) {
     const S = WORLD.chunkSize, N = WORLD.terrainSegments, step = S / N;
     const x0 = cx * S, z0 = cz * S, field = this.field;
     const W = N + 3;
@@ -221,16 +223,21 @@ export class Terrain {
     const T = new Float32Array(W * W), SD = new Float32Array(W * W), HF = new Float32Array(W * W);
     const tmp = { h: 0, trailW: 0, d: 0 };
     let minH = 1e9, maxH = -1e9;
-    for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
-      field.sampleFull(x0 + (i - 1) * step, z0 + (j - 1) * step, tmp);
-      H[j * W + i] = tmp.h; T[j * W + i] = tmp.trailW; SD[j * W + i] = tmp.sd || 0; HF[j * W + i] = (tmp.half || 1.5) / 1.5;
-      if (i > 0 && j > 0 && i < W - 1 && j < W - 1) { minH = Math.min(minH, tmp.h); maxH = Math.max(maxH, tmp.h); }
+    for (let j = 0; j < W; j++) {
+      if (j && j % 12 === 0) yield;
+      for (let i = 0; i < W; i++) {
+        field.sampleFull(x0 + (i - 1) * step, z0 + (j - 1) * step, tmp);
+        H[j * W + i] = tmp.h; T[j * W + i] = tmp.trailW; SD[j * W + i] = tmp.sd || 0; HF[j * W + i] = (tmp.half || 1.5) / 1.5;
+        if (i > 0 && j > 0 && i < W - 1 && j < W - 1) { minH = Math.min(minH, tmp.h); maxH = Math.max(maxH, tmp.h); }
+      }
     }
+    yield;
     const V = N + 1;
     const pg = this.pool && this.pool.pop(), A = pg && pg.attributes;   // reuse a pooled chunk geometry: no new buffers
     const pos = A ? A.position.array : new Float32Array(V * V * 3), nor = A ? A.normal.array : new Float32Array(V * V * 3);
     const col = A ? A.color.array : new Float32Array(V * V * 3), uv = A ? A.uv.array : new Float32Array(V * V * 2), mask = A ? A.mask.array : new Float32Array(V * V * 4), aux = A ? A.aux.array : new Float32Array(V * V * 4);
     for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+      if (i === 0 && j && j % 16 === 0) yield;
       const hi = (j + 1) * W + (i + 1);
       const wx = x0 + i * step, wz = z0 + j * step, h = H[hi];
       const k = j * V + i;

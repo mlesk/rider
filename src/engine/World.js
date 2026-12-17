@@ -414,7 +414,7 @@ export class World {
   /** chunk build split into stages so the work can be time-sliced across frames */
   *_chunkJob(cx, cz, ring) {
     const root = new THREE.Group();
-    const T = this.terrain.buildChunk(cx, cz);
+    const T = yield* this.terrain.buildChunkGen(cx, cz);
     root.add(T.group);
     yield;
     const ch = { cx, cz, root, place: this._place(cx, cz), veg: null, state: -1, minH: T.minH, maxH: T.maxH };

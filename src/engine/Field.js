@@ -8,6 +8,7 @@ const STEP = 3;            // trail table spacing (m)
 const SW_LAMBDA = 135;     // switchback wavelength along the trail's axis (m)
 const MASSIF_W = 380;
 const OBS_L = 55;
+const SHORTCUTS = false;    // shortcut splits off the main trail: removed from play, code kept
 const SHORT_HALF = 1.5;
 const GAP_H = 1.1;
 export const GAP_W = 5;     // half the gap: 10 m lip to landing, about 24 mph to clear without a jump         // kicker / deck height above the levelled ground at a shortcut gap     // shortcut half-width: narrow, so the line has to be right            // obstacle slot spacing along a trail (m)      // lateral half-width of a massif / gorge
@@ -63,8 +64,8 @@ export class Field {
   _sections() {
     if (this._secs) return this._secs;
     const B = this.biome, r = rng3(17, 409, 3, this.seed), END = (this.raceLen || 4023.35);
-    const splits = !(B.rail || B.coast);                       // risky shortcuts: off-road worlds only (no cutting across the bay or the cliffs)
-    const kinds = B.rail || B.coast ? ['single', 'sprint'] : B.roadHalf ? ['single', 'sprint', 'descent', 'split'] : ['single', 'sprint', 'descent', 'creek', 'rollers', 'split'];
+    const splits = SHORTCUTS && !(B.rail || B.coast);         // risky shortcuts (switched off: they played badly)
+    const kinds = (B.rail || B.coast ? ['single', 'sprint'] : B.roadHalf ? ['single', 'sprint', 'descent', 'split'] : ['single', 'sprint', 'descent', 'creek', 'rollers', 'split']).filter((k) => splits || k !== 'split');
     const out = []; let u = 170, bag = [], last = '';
     const SPL = (u0) => ({ kind: 'split', u0, u1: u0 + 128, side: r() < 0.5 ? -1 : 1, A: B.roadHalf ? 30 : 34, gap: 0.5 + 0.08 * (r() - 0.5) });
     while (u < END - 760) {
