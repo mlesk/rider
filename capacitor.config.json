@@ -1,0 +1,7 @@
+{
+  "appId": "com.example.autumnengine",
+  "appName": "Autumn",
+  "webDir": "dist",
+  "ios": { "contentInset": "never", "preferredContentMode": "mobile", "backgroundColor": "#140b06" },
+  "server": { "androidScheme": "https" }
+}

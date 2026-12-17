@@ -1,0 +1,21 @@
+{
+  "name": "rider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Generative first-person autumn forest engine (three.js) with Blender asset pipeline",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "kit": "python3 blender/generate_tree_kit.py --out public/assets/forest_kit.glb --seed 1",
+    "kit:blender": "blender -b -P blender/generate_tree_kit.py -- --out public/assets/forest_kit.glb --seed 1",
+    "shot": "python3 tools/shoot.py"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
