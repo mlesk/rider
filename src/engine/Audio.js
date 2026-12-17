@@ -30,6 +30,7 @@ export class AudioEngine {
     this.rustle = loop('highpass', 3200, 0.5, 0.0);
     this.low = loop('lowpass', 160, 0.7, 0.0);
     this.rushL = loop('bandpass', 700, 0.4, 0.0);
+    this.rushH = loop('highpass', 4200, 0.6, 0.0);   // the thin whistle of real speed, above ~30 mph
   }
 
   /** iOS mutes Web Audio when the ringer switch is silent unless a media element is playing; also resume after any gesture. */
@@ -122,7 +123,25 @@ export class AudioEngine {
     const now = this.ctx.currentTime, k = Math.min(1.4, Math.max(0, r));
     this.rushL.g.gain.setTargetAtTime(0.06 * k * k, now, 0.15);
     this.rushL.f.frequency.setTargetAtTime(450 + 1500 * k, now, 0.2);
+    const hi = Math.max(0, Math.min(1, (r - 0.8) / 0.5));
+    this.rushL.g.gain.setTargetAtTime(0.06 * k * k + 0.05 * hi, now, 0.15);
+    if (this.rushH) this.rushH.g.gain.setTargetAtTime(0.035 * hi * hi, now, 0.2);
   }
+  /** a tree flashing past close by: a short doppler-ish swish, panned to its side */
+  whoosh(k, pan = 0) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime, ctx = this.ctx;
+    const s = ctx.createBufferSource(); s.buffer = this.noise;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.9; f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.24);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.32 * k, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+    s.connect(f); f.connect(g); let out = g;
+    if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); out = p; }
+    out.connect(this.master); s.start(t, Math.random() * 1.5, 0.32);
+  }
+  /** trick landed: a bright chime, higher for bigger combos */
+  trick(n = 1) { if (!this.ctx || this.muted) return; const b = 660 * Math.pow(1.12, Math.min(6, n - 1)); [1, 1.26, 1.5].forEach((m, i) => this._tone(b * m, i * 0.05, 0.22, 0.07, 'triangle')); }
+  /** bailed a trick: a scrape and a low thud */
+  bail() { if (!this.ctx || this.muted) return; const t = this.ctx.currentTime; this._burst(t, 0.4, 1800, 0.8, 0.25, 'bandpass'); this._burst(t, 0.3, 90, 0.8, 0.7, 'lowpass'); }
   /** wheel or boot through dry leaves: a spray of crackles */
   crunch(k, onTrail) {
     if (!this.ctx) return;

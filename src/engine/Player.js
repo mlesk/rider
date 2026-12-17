@@ -4,6 +4,12 @@ import { bridges } from './Bay.js';
 const BRIDGES = bridges();
 import { clamp, lerp, smoothstep } from './Random.js';
 
+/** air tricks: a flick in the air starts one; it has to be finished (bike back under you) before the wheels touch down */
+export const TRICKS = {
+  L: { name: 'WHIP', dur: 0.5, val: 0.1, pts: 8 }, R: { name: 'WHIP', dur: 0.5, val: 0.1, pts: 8 },
+  D: { name: 'TABLETOP', dur: 0.56, val: 0.12, pts: 10 }, U: { name: 'NO-HANDER', dur: 0.66, val: 0.15, pts: 12 },
+};
+
 /** First-person hiker/runner: terrain following, slope-aware speed, stamina, trunk collision, head bob. */
 export class Player {
   constructor(camera, input, audio) {
@@ -106,6 +112,8 @@ export class Player {
     if (this.nudgeT > 0) { const f = Math.pow(0.75, Math.min(dt, this.nudgeT) / 0.3); this.vel.x *= f; this.vel.z *= f; this.nudgeT -= dt; }
     const inp = this.input;
     inp.poll(dt);
+    if (this.track && field.splitAt) { const sp = field.splitAt(this.pos.z); this.branch = sp && Math.abs(this.pos.x - field.shortX(this.pos.z)) < Math.abs(this.pos.x - field.trailAx(this.pos.z)) ? 1 : 0; } else this.branch = 0;
+    inp.air = this.bike && !this.grounded;
     this._t = (this._t || 0) + dt;
     if (inp.enabled) {
       const l = inp.consumeLook();
@@ -117,7 +125,6 @@ export class Player {
     } else { inp.consumeLook(); }
     if (inp.enabled && inp.consumeBike() && !this.climbing) this.setBike(!this.bike);
     if (this.climbing) { this._climb(dt, field); return; }
-    this.nearTree = world.nearestTree(this.pos.x, this.pos.z, 1.5);
     const mv = inp.enabled ? inp.move : { x: 0, y: 0 };
     const moving = Math.hypot(mv.x, mv.y) > 0.05;
 
@@ -163,13 +170,14 @@ export class Player {
       const K = (this.track ? 2.6 * (this.assistMul ?? 1) : 4.5 * (1 - smoothstep(0.18, 0.5, Math.abs(mv.x)))) * (1 - (this.drift || 0)) * smoothstep(1.5, 4, this.speed) * (mv.y > 0.05 ? 1 : 0);
       if (K > 0.01) {                                      // pure pursuit: aim at a point a little way up the trail
         const nc = this.track ? { which: 0, u: this.pos.z, dist: 0 } : field.nearestCorridor(this.pos.x, this.pos.z);   // racing: the course is trail A, even at crossings
-        const cp = this._cp || (this._cp = {}), c0 = field.corridorAt(nc.which, nc.u, cp);
+        const br = this.track ? this.branch || 0 : 0, line = (u, o) => (br ? field.lineAt(1, u, o) : field.corridorAt(nc.which, u, o));   // on a shortcut, the assist follows the shortcut
+        const cp = this._cp || (this._cp = {}), c0 = line(nc.u, cp);
         // in an open field the assist only holds you on the trail itself, so you can ride off across the grass
         if (nc.dist < 10 && (nc.dist < c0.half * 1.6 + 3.5 || field.meadow(this.pos.x, this.pos.z) < 0.4)) {
           const fx0 = -Math.sin(this.yaw), fz0 = -Math.cos(this.yaw), dot = c0.tx * fx0 + c0.tz * fz0;
           if (Math.abs(dot) > 0.2) {
             const sg = Math.sign(dot), ds = c0.ds, L = clamp(4 + 0.8 * this.speed, 6, 18);
-            const c1 = field.corridorAt(nc.which, nc.u + sg * L / ds, cp);
+            const c1 = line(nc.u + sg * L / ds, cp);
             // a nudge of the finger shifts your line across the road (to snatch coins) instead of fighting the assist
             const rX = Math.cos(this.yaw), rZ = -Math.sin(this.yaw), ns = Math.sign(-c1.tz * rX + c1.tx * rZ) || 1;
             const laneT = this.track ? 0 : Math.sign(mv.x) * smoothstep(0.05, 0.38, Math.abs(mv.x)) * (c1.half + 1.2);
@@ -327,6 +335,27 @@ export class Player {
       }
     }
 
+    // near misses: threading past a trunk at speed (close, but not touching) whooshes by and feeds the boost meter
+    const ntA = this.speed > 2.2 ? world.nearestTree(p.x, p.z, 2.5) : null; this._ntA = ntA;   // one lookup serves near misses and brushing past
+    if (bike && this.speed > 11) {
+      const nt = ntA;
+      if (nt && nt.d > 0.3) {
+        const key = (nt.x * 7.1 + nt.z) | 0;
+        if (key !== this._nmKey && this._t - (this._nmT || -9) > 0.18) {
+          this._nmKey = key; this._nmT = this._t;
+          const side = Math.sign((nt.x - p.x) * Math.cos(this.yaw) + (nt.z - p.z) * -Math.sin(this.yaw)) || 1;
+          this.audio?.whoosh?.(Math.min(1.2, this.speed / 16) * (1.3 - nt.d / 2.5), side * 0.8);
+          this.fovKick = Math.max(this.fovKick || 0, 2.5); this.nearMisses = (this.nearMisses || 0) + 1; this.onNearMiss?.(nt.d);
+        }
+      }
+    }
+    // air tricks
+    { const tk = inp.consumeTrick ? inp.consumeTrick() : null;
+      if (tk && bike && !this.grounded && !this.trick && TRICKS[tk]) { this.trick = { kind: tk, t: 0, dur: TRICKS[tk].dur }; this.onTrick?.({ start: tk }); this.audio?.whoop?.(); }
+      if (this.trick) { const tr = this.trick; tr.t += dt; if (tr.t >= tr.dur) { (this.airTricks || (this.airTricks = [])).push(tr.kind); this.trick = null; this.onTrick?.({ done: tr.kind }); } }
+      const tr = this.trick, ph = tr ? tr.t / tr.dur : 1;
+      this.trickK = tr ? Math.sin(Math.PI * Math.min(1, ph)) : 0; this.trickKind = tr ? tr.kind : this.trickKind;
+    }
     this.relaunch = Math.max(0, (this.relaunch || 0) - dt / 3.5);   // after a respawn the e-bike punches back up to speed quickly
     // vertical
     const gy = Math.max(world.groundAt(p.x, p.z), WORLD.waterLevel - 1.0);   // terrain or rock top; in a lake you swim at chest depth
@@ -338,6 +367,7 @@ export class Player {
       this.vy = (bike ? 6.4 + Math.min(2.6, Math.hypot(this.vel.x, this.vel.z) * 0.2) : 4.6) + vy0 * 0.5; this.grounded = false;   // popping off a lip adds to the launch
       if (bike && inp.touch && gear > 0.3) { const fs = this.vel.x * -Math.sin(this.yaw) + this.vel.z * -Math.cos(this.yaw); if (fs < 5) { const add = 5 - Math.max(fs, 0); this.vel.x += -Math.sin(this.yaw) * add; this.vel.z += -Math.cos(this.yaw) * add; } } this.audio?.jump(); if (bike) this.audio?.whoop?.(); }
     if (this.grounded) {
+      if (this.airTricks && this.airTricks.length) this.airTricks = [];
       const follow = 1 - Math.exp(-18 * dt);
       p.y = lerp(p.y, gy, follow);
       if (p.y < gy - 0.4) p.y = gy;
@@ -351,12 +381,17 @@ export class Player {
       }
     } else {
       this.vy -= (bike ? 10 : 12.5) * dt;
-      { const room = Math.max(0, 3.4 - (p.y - gy)); const vmax = Math.sqrt(2 * 10 * room) + 0.2; if (this.vy > vmax) this.vy = vmax; }   // jumps top out ~3.4 m so you never punch into the canopy
+      { const ref = this.track && this.branch && field.gapDeck ? Math.max(gy, field.gapDeck(p.z)) : gy, room = Math.max(0, 3.4 - (p.y - ref)); const vmax = Math.sqrt(2 * 10 * room) + 0.2; if (this.vy > vmax) this.vy = vmax; }   // jumps top out ~3.4 m so you never punch into the canopy
       p.y += this.vy * dt; this.gvS = 0;
       if (p.y <= gy) {
         const hit = -this.vy; p.y = gy;
         if (hit > 4) this.trauma = Math.min(1, (this.trauma || 0) + Math.min(0.5, (hit - 4) * 0.09));
         this.landImpulse = hit;
+        if (this.trick || (this.airTricks && this.airTricks.length)) {
+          const tr = this.trick, ph = tr ? tr.t / tr.dur : 1;
+          if (tr && ph < 0.82) { this.trick = null; this.airTricks = []; this.trickK = 0; this.bump(1); this.onTrick?.({ bail: tr.kind }); }
+          else { const list = (this.airTricks || []).slice(); if (tr) list.push(tr.kind); this.trick = null; this.airTricks = []; this.trickK = 0; this.onTrick?.({ land: list, sketchy: !!tr }); }
+        }
         if (hit > 2.5) { this.audio?.land(Math.min(1, hit / 8)); if (bike) { this.dipV = -Math.min(5, hit * 0.7); } else this.dipV = -Math.min(3, hit * 0.4); }
         this.vy = 0; this.grounded = true;
       }
@@ -391,7 +426,7 @@ export class Player {
     } else this.audio?.motor(false, 0);
     this.audio?.setRush(bike ? this.speed / 16 + (this.air ? 0.3 : 0) : this.speed / 8 * 0.4);
     if (this.speed > 2.2) {                                      // brushing past a trunk or branch tips
-      const nt = world.nearestTree(p.x, p.z, 0.75);
+      const nt = this._ntA && this._ntA.d < 0.75 ? this._ntA : null;
       if (nt && this._t - this._lastBrush > 0.55) { this._lastBrush = this._t; this.audio?.brush(Math.min(1.3, this.speed / 8)); this.dipV += (Math.random() - 0.5) * 1.2; }
     }
     if (!bike && this.grounded && this.speed > 0.3) {
@@ -405,8 +440,9 @@ export class Player {
       }
     }
     const airK = bike && this.air ? 1 : 0;
-    const portrait = this.camera.aspect < 1, tgtFov = bike ? (portrait ? 84 : 66) + clamp(this.speed / 23, 0, 1) * (portrait ? 10 : 12) + airK * 5 + 9 * (this.surge || 0) : 72 + clamp((this.speed - 2.9) / 3.9, 0, 1) * 8;
+    const portrait = this.camera.aspect < 1, tgtFov = bike ? (portrait ? 84 : 66) + clamp(this.speed / 23, 0, 1) * (portrait ? 10 : 12) + airK * 5 + 9 * (this.surge || 0) + (this.fovKick || 0) : 72 + clamp((this.speed - 2.9) / 3.9, 0, 1) * 8;
     this.eye = lerp(this.eye, bike ? 1.55 : WORLD.eyeHeight, 1 - Math.exp(-6 * dt));
+    this.fovKick = (this.fovKick || 0) * Math.exp(-3.5 * dt);
     this.fov = lerp(this.fov, tgtFov, 1 - Math.exp(-5 * dt));
     if (Math.abs(this.camera.fov - this.fov) > 0.01) { this.camera.fov = this.fov; this.camera.updateProjectionMatrix(); }
 
@@ -423,6 +459,7 @@ export class Player {
     const n2 = (Math.sin(T * 19.7 + 2.2) + 0.6 * Math.sin(T * 41.9 + 0.4) + 0.3 * Math.sin(T * 67.1 + 2.9)) / 1.9;
     const n3 = (Math.sin(T * 17.3 + 5.1) + 0.6 * Math.sin(T * 33.3 + 3.7) + 0.3 * Math.sin(T * 71.9 + 1.1)) / 1.9;
     roll += sh * 0.13 * n3;
-    this.camera.rotation.set(this.pitch + sh * 0.06 * n1 + this.airPitch + (bike ? this.accPitch + (this.grounded ? this.slopeP * 0.85 : 0) : 0), this.yaw + sh * 0.05 * n2, roll, 'YXZ');
+    if (this.trickK > 0.001) { const k = this.trickK, kd = this.trickKind; roll += kd === 'L' ? 0.22 * k : kd === 'R' ? -0.22 * k : kd === 'D' ? 0.3 * k : 0; this._trickPitch = kd === 'U' ? -0.06 * k : 0.04 * k; } else this._trickPitch = 0;
+    this.camera.rotation.set(this.pitch + (this._trickPitch || 0) + sh * 0.06 * n1 + this.airPitch + (bike ? this.accPitch + (this.grounded ? this.slopeP * 0.85 : 0) : 0), this.yaw + sh * 0.05 * n2, roll, 'YXZ');
   }
 }

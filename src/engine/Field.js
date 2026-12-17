@@ -7,7 +7,10 @@ import { bayAt, bridgeAt, POND, LIGHTHOUSE } from './Bay.js';
 const STEP = 3;            // trail table spacing (m)
 const SW_LAMBDA = 135;     // switchback wavelength along the trail's axis (m)
 const MASSIF_W = 380;
-const OBS_L = 55;            // obstacle slot spacing along a trail (m)      // lateral half-width of a massif / gorge
+const OBS_L = 55;
+const SHORT_HALF = 1.5;
+const GAP_H = 1.1;
+export const GAP_W = 5;     // half the gap: 10 m lip to landing, about 24 mph to clear without a jump         // kicker / deck height above the levelled ground at a shortcut gap     // shortcut half-width: narrow, so the line has to be right            // obstacle slot spacing along a trail (m)      // lateral half-width of a massif / gorge
 
 /**
  * The analytic world. Pure functions of (seed, x, z): terrain height, trails, forest density,
@@ -60,15 +63,23 @@ export class Field {
   _sections() {
     if (this._secs) return this._secs;
     const B = this.biome, r = rng3(17, 409, 3, this.seed), END = (this.raceLen || 4023.35);
-    const kinds = B.rail || B.coast ? ['single', 'sprint'] : B.roadHalf ? ['single', 'sprint', 'descent'] : ['single', 'sprint', 'descent', 'creek', 'rollers'];
+    const splits = !(B.rail || B.coast);                       // risky shortcuts: off-road worlds only (no cutting across the bay or the cliffs)
+    const kinds = B.rail || B.coast ? ['single', 'sprint'] : B.roadHalf ? ['single', 'sprint', 'descent', 'split'] : ['single', 'sprint', 'descent', 'creek', 'rollers', 'split'];
     const out = []; let u = 170, bag = [], last = '';
+    const SPL = (u0) => ({ kind: 'split', u0, u1: u0 + 128, side: r() < 0.5 ? -1 : 1, A: B.roadHalf ? 30 : 34, gap: 0.5 + 0.08 * (r() - 0.5) });
     while (u < END - 760) {
       if (!bag.length) { bag = kinds.slice().sort(() => r() - 0.5); if (bag[0] === last && bag.length > 1) bag.push(bag.shift()); }
-      const kind = bag.shift(), len = kind === 'descent' ? 300 + 60 * r() : kind === 'sprint' ? 300 + 120 * r() : 360 + 160 * r();
+      const kind = bag.shift(), len = kind === 'split' ? 128 : kind === 'descent' ? 300 + 60 * r() : kind === 'sprint' ? 300 + 120 * r() : 360 + 160 * r();
       if (kind === 'descent') u += 150;                       // room for the climb up to the drop
-      out.push({ kind, u0: u, u1: u + len }); last = kind; u += len + 120 + 90 * r();
+      out.push(kind === 'split' ? SPL(u) : { kind, u0: u, u1: u + len }); last = kind; u += len + 120 + 90 * r();
     }
-    if (out.length && out[out.length - 1].kind === 'sprint') { const prev = out.length > 1 ? out[out.length - 2].kind : ''; out[out.length - 1].kind = kinds.find((q) => q !== 'sprint' && q !== 'descent' && q !== prev) || 'single'; }   // no sprint straight into the sprint finish
+    if (out.length && out[out.length - 1].kind === 'sprint') { const prev = out.length > 1 ? out[out.length - 2].kind : ''; out[out.length - 1].kind = kinds.find((q) => q !== 'sprint' && q !== 'descent' && q !== 'split' && q !== prev) || 'single'; }   // no sprint straight into the sprint finish
+    // every leg gets at least one shortcut: on short legs, a split goes in the gap before the finish sprint (or replaces a set piece)
+    if (splits && !out.some((s) => s.kind === 'split')) {
+      const lastU = out.length ? out[out.length - 1].u1 : 0;
+      if (END - 340 - lastU > 128 + 160) out.push(SPL(lastU + 80 + 0.5 * (END - 340 - lastU - 128 - 160)));
+      else if (out.length) { const i = out.length - 1, s0 = out[i]; out[i] = SPL(s0.u0); }
+    }
     out.push({ kind: 'sprint', u0: END - 340, u1: END + 60, final: true });   // every leg ends in a sprint to the line
     return (this._secs = out);
   }
@@ -81,10 +92,64 @@ export class Field {
     }
     return out;
   }
+  /** shortcut splits: the main line swings wide round a detour; the shortcut holds the straight line and crosses a gap */
+  _detour(u) {
+    if (!this.race) return 0;
+    for (const s of this._sections()) if (s.kind === 'split' && u > s.u0 && u < s.u1) { const q = Math.sin(Math.PI * (u - s.u0) / (s.u1 - s.u0)); return s.side * s.A * q * q; }
+    return 0;
+  }
+  /** the split section covering u, or null */
+  splitAt(u) {
+    if (!this.race) return null;
+    for (const s of this._sections()) if (s.kind === 'split' && u > s.u0 && u < s.u1) return s;
+    return null;
+  }
+  /** shortcut centreline x at u (only meaningful inside a split): leaves the trail, then runs dead straight across the inside of the detour */
+  shortX(u) {
+    const base = this._cs(0, u).c - this._detour(u), s = this.splitAt(u); if (!s) return base;
+    if (s._x0 == null) { s._x0 = this._cs(0, s.u0 + 26).c - this._detour(s.u0 + 26); s._x1 = this._cs(0, s.u1 - 26).c - this._detour(s.u1 - 26); }
+    const t = (u - (s.u0 + 26)) / (s.u1 - s.u0 - 52), chord = s._x0 + (s._x1 - s._x0) * t;
+    return lerp(base, chord, smoothstep(s.u0, s.u0 + 26, u) * (1 - smoothstep(s.u1 - 26, s.u1, u)));
+  }
+  /** where the gap is on a split's shortcut: centre u */
+  gapU(s) { return s.u0 + (s.u1 - s.u0) * s.gap; }
+  /** the gap's profile along the shortcut, s = u - gap centre: kicker, a 9 m trench, a long landing ramp */
+  _gapH(s) {
+    const H = GAP_H;
+    const G = GAP_W;
+    if (s < -G - 5 || s > G + 11.5) return 0;
+    if (s < -G) return H * Math.pow((s + G + 5) / 5, 1.5);           // kicker: concave, steepest at the lip
+    if (s < G) { const w = Math.min(s + G, G - s); return lerp(H, -2.4, smoothstep(0, 0.7, w)); }   // the trench
+    return H * Math.pow(1 - (s - G) / 11.5, 1.3);                    // landing ramp
+  }
+  /** over a shortcut gap: the height of its deck (take-off and landing level), else -Infinity */
+  gapDeck(u) {
+    const s = this.splitAt(u); if (!s) return -Infinity;
+    const q = u - this.gapU(s); if (q < -GAP_W - 0.5 || q > GAP_W + 0.5) return -Infinity;
+    return this._gapT0(s) + GAP_H;
+  }
+  /** the gap sits on levelled ground (a kicker on a downslope would not throw you anywhere) */
+  _gapT0(sp) { if (sp._T0 == null) { const g = this.gapU(sp), x = this.shortX(g); sp._T0 = Math.max(this.low(x, g), WORLD.waterLevel + 0.85); } return sp._T0; }
+  /** a rider on the shortcut at (x,z)? returns the split, else null. Within the shortcut's width plus a small margin */
+  onShort(x, z, margin = 1.2) {
+    const s = this.splitAt(z); if (!s) return null;
+    const dS = Math.abs(x - this.shortX(z)), dM = Math.abs(x - this._cs(0, z).c);
+    return dS < dM && dS < SHORT_HALF + margin ? s : null;
+  }
+  /** the race line under the rider: the main trail, or the shortcut when they are on it. Same shape as corridorAt */
+  lineAt(branch, u, out = {}) {
+    this.corridorAt(0, u, out);
+    if (!branch || !this.splitAt(u)) return out;
+    const e = 1.5, x0 = this.shortX(u - e), x1 = this.shortX(u + e), dc = (x1 - x0) / (2 * e), n = Math.sqrt(1 + dc * dc);
+    out.x = this.shortX(u); out.tx = dc / n; out.tz = 1 / n; out.ds = n; out.half = SHORT_HALF;
+    return out;
+  }
+
   _gen(which, k) {
     const a = this._gen0(which, k);
     if (!this.race || which !== 0) return a;
     const u = k * STEP, sec = this.section(u, this._so || (this._so = {})), road = !!this.biome.roadHalf;
+    { const D = this._detour(u); if (D) { a[1] += D; a[4] = Math.max(a[4], 0.6); } }   // amp > 0.5 keeps random jumps and obstacles off the detour
     if (sec.kind === 'single') { a[3] *= lerp(1, road ? 0.84 : 0.82, sec.k); a[1] += sec.k * (3.6 * Math.sin(u / 15) + 1.4 * Math.sin(u / 10 + 1)); }
     else if (sec.kind === 'sprint') a[3] *= lerp(1, road ? 1.25 : 1.5, sec.k);
     else if (sec.kind === 'descent') a[3] *= lerp(1, 1.35, sec.k);
@@ -161,7 +226,7 @@ export class Field {
     let out = null;
     const r = rng3(j, 311 + which, 5, this.seed);
     const sk = this.race && which === 0 ? this.section((j + 0.5) * OBS_L, {}) : null, skind = sk && sk.k > 0.5 ? sk.kind : 'flow';
-    if (skind === 'sprint' || skind === 'rollers' || skind === 'descent' || (skind === 'creek' && j % 2)) { m.set(key, null); return null; }
+    if (skind === 'sprint' || skind === 'rollers' || skind === 'descent' || skind === 'split' || (skind === 'creek' && j % 2)) { m.set(key, null); return null; }
     if (!this.biome.noObstacles && (r() < 0.78 || skind === 'creek')) {
       const uc = (j + 0.25 + 0.5 * r()) * OBS_L, kr = r(), a = r(), b = r();
       const road = !!this.biome.roadHalf;
@@ -419,6 +484,19 @@ export class Field {
     const czB = sb.c, dB = (Math.abs(z - czB) / Math.sqrt(1 + sb.dc * sb.dc)) * (WORLD.trailWidth / sb.half);
     let d, cx, cz, jw, ju;
     if (dA <= dB) { d = dA; cx = cxA; cz = z; jw = 0; ju = z; out.sd = x < cxA ? -d : d; out.half = hA; } else { d = dB; cx = x; cz = czB; jw = 1; ju = x; out.sd = z < czB ? -d : d; out.half = sb.half; }
+    // race shortcut: a narrow third line through the inside of a detour, with a gap to clear
+    const sp = this.race ? this.splitAt(z) : null;
+    if (sp) {
+      const xs = this.shortX(z), dS = Math.abs(x - xs) * (WORLD.trailWidth / SHORT_HALF);
+      if (dS < d) {
+        out.d = dS; out.sd = x < xs ? -dS : dS; out.half = SHORT_HALF;
+        const g = this._gapH(z - this.gapU(sp)), w = g < 0 ? 1 - smoothstep(2.6, 3.6, dS) : 1 - smoothstep(1.0, 1.9, dS);   // the trench runs wider than the kicker: no riding round it
+        out.jump = g * w;
+        const q = z - this.gapU(sp), lv = smoothstep(-44, -13, q) * (1 - smoothstep(17, 40, q));
+        out.target = dS < WORLD.trailWidth * 3.4 ? lerp(Math.max(this.low(xs, z), WORLD.waterLevel + 0.85), this._gapT0(sp), lv) : NaN;
+        return;
+      }
+    }
     out.d = d;
     out.jump = d < 2.4 ? this._jump(jw, ju) * (1 - smoothstep(1.2, 2.2, d)) : 0;
     if (d < 9) out.jump += this._feat(jw, ju, d);

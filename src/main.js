@@ -50,6 +50,13 @@ player.onBump = () => run.breakCombo();
 const FR = [{ color: 0xd8352b, off: 1.0, amp: 11, w: 0.13, ph: 0.5, rel: -7 }, { color: 0xe8b520, off: -1.0, amp: 13, w: 0.1, ph: 2.4, rel: 5, helmet: 0x2a2a2d }, { color: 0x6a3bb5, off: 0.2, amp: 9, w: 0.17, ph: 4.4, rel: -13, helmet: 0xd04030 }];
 const friends = FR.map((o) => new Rider(scene, { ...o, mode: 'friend' }));
 let nFriends = 2;
+// chase camera: your own bike and rider, seen from behind
+const me = new Rider(scene, { color: 0xf08a24, helmet: 0x18181a, frame: 0xd8561c, mode: 'me' });
+let chase = false; try { chase = localStorage.getItem('cam') === 'chase'; } catch (e) { /* sandbox */ }
+const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), _v = new THREE.Vector3();
+let camInit = false;
+const setCam = (c) => { chase = c; camInit = false; try { localStorage.setItem('cam', c ? 'chase' : 'fp'); } catch (e) { /* sandbox */ } const b = document.querySelector('.btn-cam'); if (b) b.textContent = c ? 'CAM: CHASE' : 'CAM: RIDER'; };
+input.onCam = () => { setCam(!chase); toast(chase ? 'Chase camera' : 'Rider camera'); };
 let mode = params.get('mode') === 'roam' ? 'roam' : 'track';   // track is the default
 let race = null;
 // East Bay world: other cyclists riding the other way, keeping to their right (your left)
@@ -90,7 +97,7 @@ let timeAcc = 0;
 
 // track mode rides a small pool of fixed courses per world (so course records and ghosts mean something), under a look that changes every leg
 const fixedSeed = params.has('seed');
-let daily = false;
+let daily = false, keepSeed = false;
 const today = () => { const d = new Date(); return { key: `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`, n: d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate() }; };
 const courseSeed = (bid) => 4100 + BIOME_ORDER.indexOf(bid) * 10 + Math.floor(Math.random() * 3);
 const LOOKS = ['day', 'sunset', 'rain', 'dawn', 'night'];
@@ -102,7 +109,8 @@ const fmtT = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart
 async function buildWorld(newSeed, firstTime = false, newBiome = biomeId) {
   ready = false;
   if (mode === 'track' && daily) { newSeed = today().n; newBiome = BIOME_ORDER[today().n % BIOME_ORDER.length]; }
-  else if (mode === 'track' && !fixedSeed) newSeed = courseSeed(newBiome);
+  else if (mode === 'track' && !fixedSeed) newSeed = keepSeed ? seed : courseSeed(newBiome);
+  keepSeed = false;
   race.daily = mode === 'track' && daily ? today().key : null;
   seed = newSeed; biomeId = newBiome;
   document.querySelectorAll('#worlds button').forEach((b) => b.classList.toggle('on', b.dataset.id === biomeId));
@@ -128,7 +136,7 @@ async function buildWorld(newSeed, firstTime = false, newBiome = biomeId) {
   if (mode !== 'track') { try { history.replaceState(null, '', `?${new URLSearchParams({ ...Object.fromEntries(params), seed, mode }).toString()}`); } catch (e) { /* sandboxed frame */ } }
   ready = true;
   if (debug) { $('loading').classList.add('hidden'); return; }
-  $('load-msg').textContent = mode === 'track' ? `${daily ? 'Daily course' : `Leg ${race.seg % TOUR_LEGS + 1}/${TOUR_LEGS}`} · ${biome().label} · ${PRESETS[atmosphere.name].label}` : `${biome().label} #${seed} · ${qualityName} quality`;
+  $('load-msg').innerHTML = mode === 'track' ? `${daily ? 'Daily course' : `Leg ${race.seg % TOUR_LEGS + 1}/${TOUR_LEGS}`} · ${biome().label} · ${PRESETS[atmosphere.name].label}<br><small style="opacity:.85">${race.medals().map((m) => `<b style="color:${m[2]}">${m[0]}</b> ${fmtT(m[1])}`).join(' · ')}</small>` : `${biome().label} #${seed} · ${qualityName} quality`;
   refreshMenu();
   $('go').style.display = ''; $('keys').style.display = '';
   if (input.touch) $('keys').style.display = 'none';
@@ -142,7 +150,7 @@ function toast(msg) {
 function enter() {
   if (mode === 'track') race.countdown();
   audio.start();
-  if (input.touch) toast('Drag anywhere: up faster · down slower · sideways steers · flick up to jump');
+  if (input.touch) toast(mode === 'track' ? 'Drag to ride · flick up to jump · flick mid-air for tricks' : 'Drag anywhere: up faster · down slower · sideways steers · flick up to jump');
   input.requestLock();
 }
 $('go').addEventListener('click', enter);
@@ -195,7 +203,11 @@ document.querySelectorAll('#modes button').forEach((b) => b.addEventListener('cl
   setD(d0);
 }
 setMode(mode, false);
+setCam(chase);
 $('cont').addEventListener('click', () => { $('results').style.display = 'none'; daily = false; race.nextSegment(race.won); buildWorld(seed, false, nextWorld()).then(() => enter()); });
+const retryLeg = () => { if (mode !== 'track') return; $('results').style.display = 'none'; race.retryLeg(); keepSeed = true; document.exitPointerLock?.(); buildWorld(seed).then(() => enter()); };
+$('retry').addEventListener('click', retryLeg);
+input.onRetry = retryLeg;
 $('again').addEventListener('click', () => { $('results').style.display = 'none'; race.restartCourse(); buildWorld(seed).then(() => enter()); });
 $('toroam').addEventListener('click', () => { $('results').style.display = 'none'; setMode('roam'); });
 for (const id of BIOME_ORDER) { const b = document.createElement('button'); b.dataset.id = id; b.textContent = BIOMES[id].label; b.addEventListener('click', () => switchWorld(id)); $('worlds').appendChild(b); }
@@ -207,8 +219,9 @@ input.onKey = (e) => {
     atmosphere.setPreset(n); toast(PRESETS[n].label);
   } else if (e.code === 'KeyM') toast(audio.toggleMute() ? 'Sound off' : 'Sound on');
   else if (e.code === 'KeyB') input.onWorld();
-  else if (e.code === 'KeyR') { document.exitPointerLock?.(); buildWorld(1 + Math.floor(Math.random() * 99999)); }
-  else if (e.code === 'KeyE') input.cycleGear();
+  else if (e.code === 'KeyR') { if (mode === 'track') retryLeg(); else { document.exitPointerLock?.(); buildWorld(1 + Math.floor(Math.random() * 99999)); } }
+  else if (e.code === 'KeyC') input.onCam();
+  else if (e.code === 'KeyE') { if (!input.air) input.cycleGear(); }
   else if (e.code === 'F3') { e.preventDefault(); showStats = !showStats; }
 };
 
@@ -248,7 +261,7 @@ function updateTop(dt) {
 // ---- fixed-timestep simulation: physics always advances in equal 1/120 s steps, so jumps and collisions
 // behave the same on every phone; the camera is interpolated between the last two steps for smooth rendering
 const H = 1 / 120;
-let simAcc = 0;
+let simAcc = 0, timeScale = 1, slowHold = false;
 const camPrev = new THREE.Vector3(), camLast = new THREE.Vector3();
 function simStep(h) {
   timeAcc += h;
@@ -257,6 +270,21 @@ function simStep(h) {
   for (const r of allRiders()) r.update(h, player, field, audio, atmosphere.night);
   world.obstacles.update(h, player, audio);
   run.update(h, player, world, audio, input.enabled); player.cap = run.cap;
+}
+
+// ---- chase camera: behind and above, lagging a touch so speed and turns read; your own rider shown in front of it
+function chaseCam(dt) {
+  if (!chase || !ready) { me.g.visible = false; return; }
+  const p = camera.position, eyeY = p.y - player.eye - player.dip, fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  me.mirror(player, field, dt, p.x, eyeY, p.z);
+  _v.set(p.x - fx * 4.4, eyeY + 2.05, p.z - fz * 4.4);
+  if (!camInit) { camPos.copy(_v); camInit = true; }
+  camPos.lerp(_v, 1 - Math.exp(-9 * dt));
+  const gy = field.height(camPos.x, camPos.z) + 0.7; if (camPos.y < gy) camPos.y = gy;
+  camLook.set(p.x + fx * 4, eyeY + 1.0, p.z + fz * 4);
+  const sh = (player.trauma || 0) ** 2;
+  camera.position.copy(camPos); camera.lookAt(camLook);
+  camera.rotation.z += sh * 0.05 * Math.sin(timeAcc * 31) - (player.leanS || 0) * 0.25;
 }
 
 // ---- effects: tyre spray, landing dust, mud, rivals' dust trails, suspension hits ----
@@ -305,6 +333,7 @@ function effects(dt) {
   // rain: streaks falling through the air ahead of you
   if (PRESETS[atmosphere.name].rain) fx.emit(p.x + fwdX * 11, camera.position.y + 2.5, p.z + fwdZ * 11, Math.min(40, Math.round(dt * 1100)), { vx: 2.2 - fwdX * player.speed * 0.2, vy: -17, vz: 1 - fwdZ * player.speed * 0.2, spread: 1, col: [0.8, 0.86, 0.95], colJ: 0.05, size: 0.55, sizeJ: 0.4, life: 0.5, g: 0, drag: 0, glow: 2, pos: 26 });
   // boost: bright streaks rushing past
+  if ((player.surge || 0) < 0.15 && player.speed > 17 && Math.random() < dt * 30) fx.emit(p.x + fwdX * 14, camera.position.y - 0.3 + Math.random() * 0.8, p.z + fwdZ * 14, 1, { vx: -fwdX * 22, vz: -fwdZ * 22, spread: 0.5, col: [1.4, 1.5, 1.7], colJ: 0.05, size: 0.025, life: 0.3, g: 0, drag: 0, glow: 1, pos: 8 });
   if ((player.surge || 0) > 0.15) fx.emit(p.x + fwdX * 15, camera.position.y - 0.2, p.z + fwdZ * 15, 3, { vx: -fwdX * 26, vz: -fwdZ * 26, spread: 0.6, col: [2.4, 2.6, 3.2], colJ: 0.05, size: 0.035, life: 0.32, g: 0, drag: 0, glow: 1, pos: 9 });
   fx.setViewport(renderer.getDrawingBufferSize(new THREE.Vector2()).y, camera.fov);
   fx.update(dt);
@@ -316,15 +345,20 @@ function frame() {
   timeAcc += dt;
   if (ready) {
     // hit-stop: the simulation holds for a beat on a hard impact (the screen keeps rendering)
-    if ((player.hitStop || 0) > 0) player.hitStop -= dt; else simAcc += dt;
+    // slow motion over big air (a shortcut gap, or mid-trick high off the ground): the race clock runs on sim time, so it costs nothing
+    { const hAb = player.pos.y - field.height(player.pos.x, player.pos.z), big = !player.grounded && hAb > 1.7 && (player.trick || (player.branch && field.gapDeck(player.pos.z) > -1e8));
+      if (big) slowHold = true; else if (player.grounded) slowHold = false;
+      timeScale += ((slowHold && (!debug || params.has('slowmo')) ? 0.58 : 1) - timeScale) * Math.min(1, dt * (slowHold ? 10 : 6)); }
+    if ((player.hitStop || 0) > 0) player.hitStop -= dt; else simAcc += dt * timeScale;
     let steps = 0;
     if (!camLast.lengthSq()) { camLast.copy(camera.position); camPrev.copy(camera.position); }
     while (simAcc >= H && steps < 8) { camPrev.copy(camLast); simStep(H); camLast.copy(camera.position); simAcc -= H; steps++; }
     if (steps === 8) simAcc = 0;
     camera.position.lerpVectors(camPrev, camLast, simAcc / H);
+    chaseCam(dt);
     world.update(player.pos.x, player.pos.z, 5);
     grass.update(player.pos.x, player.pos.z, 2);
-    effects(dt);
+    effects(dt * timeScale);
     bayTraffic(dt);
     U.uMistY.value += (field.height(player.pos.x, player.pos.z) - 5 - U.uMistY.value) * Math.min(1, dt * 0.5);
     camera.updateMatrixWorld();
@@ -339,7 +373,8 @@ function frame() {
     const msg = '';
     if (prompt.textContent !== msg) { prompt.textContent = msg; prompt.style.opacity = msg ? 1 : 0; }
     if (btn) { const on = !!player.climbing; if (btn.classList.contains('on') !== on) { btn.classList.toggle('on', on); btn.textContent = on ? 'LET GO' : 'CLIMB'; } }
-    bikeRig.update(dt, player.bike && !player.climbing, player.speed, player.barS, player.air, player.vy, player.rough);
+    bikeRig.trickK = player.trickK || 0; bikeRig.trickKind = player.trickKind;
+    bikeRig.update(dt, player.bike && !player.climbing && !chase, player.speed, player.barS, player.air, player.vy, player.rough);
     atmosphere.update(dt, timeAcc, player.pos, fwd, groundY);
     audio.update(dt, timeAcc);
     $('stam').firstChild.style.width = `${Math.round(player.stamina * 100)}%`;
@@ -366,7 +401,7 @@ window.__forest = {
   },
   setPreset(n) { atmosphere.setPreset(n, true); },
   step(dt = 0.016, n = 1) { for (let i = 0; i < n; i++) { const was = input.enabled; simStep(dt); bikeRig.update(dt, player.bike && !player.climbing, player.speed, player.barS, player.air, player.vy, player.rough); effects(dt); bayTraffic(dt); } },
-  get race() { return race; }, fx, bikeRig, setMode, run, wildlife, audio, rider, friends, allRiders,
+  get race() { return race; }, fx, bikeRig, setMode, me, setCam, retryLeg, get timeScale() { return timeScale; }, run, wildlife, audio, rider, friends, allRiders,
   info: () => ({ draws: renderer.info.render.calls, tris: renderer.info.render.triangles, chunks: world.chunks.size, pos: player.pos.toArray() }),
   newSeed: (s, b) => buildWorld(s, false, b || biomeId),
   get field() { return field; },
@@ -376,7 +411,7 @@ window.__forest = {
   get player() { return player; },
   get world() { return world; },
   pause: () => { window.__paused = true; },
-  renderOnce: () => { U.uMistY.value = field.height(player.pos.x, player.pos.z) - 5;
+  renderOnce: () => { U.uMistY.value = field.height(player.pos.x, player.pos.z) - 5; if (chase) { camInit = false; chaseCam(0.016); bikeRig.group.visible = false; }
     camera.updateMatrixWorld(); camera.matrixWorldInverse.copy(camera.matrixWorld).invert(); camera.getWorldDirection(fwd);
     atmosphere.update(0.016, timeAcc, player.pos, fwd, groundY); if (engine.final) engine.final.uniforms.uSpeed.value = Math.max(0, Math.min(1, (player.speed - 13) / 12)); engine.render(timeAcc);
   },

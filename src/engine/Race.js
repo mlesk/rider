@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { WORLD } from './Config.js';
+import { TRICKS } from './Player.js';
+import { GAP_W } from './Field.js';
 
 const PACE = {
   Yellow: { f: 1.06, a: 0.05, T: 47, ph: 0.3, lo: 14, hi: 17.4, hunter: 1, lead: 15.65 },   // the leader rides a steady 35 mph whatever you do: to pass, match it or beat it
@@ -26,7 +28,10 @@ const SEC = {
   descent: { name: 'DESCENT', tip: 'Jump line - flick up off the lips', mul: 1.0 },
   creek: { name: 'CREEK CROSSING', tip: 'Jump the water', mul: 0.96 },
   rollers: { name: 'ROLLERS', tip: 'Pump through the humps', mul: 0.97 },
+  split: { name: 'SHORTCUT', tip: 'Straight on over the gap - or round the long way', mul: 1 },
 };
+// medal times: average speed along the course (m/s) for Ace, Gold, Silver, Bronze, scaled by difficulty
+const MEDALS = [['ACE', 17.0, '#7fe3ff'], ['GOLD', 15.9, '#ffcf3a'], ['SILVER', 14.9, '#d9dee6'], ['BRONZE', 13.6, '#d68a4c']];
 // bike paint, unlocked with lifetime points: [name, points needed, accent colour, trim colour]
 export const PAINTS = [['Ember', 0, 0xd8561c, 0x1f6fd8], ['Glacier', 300, 0x2aa8e8, 0xe8f4ff], ['Lime', 800, 0x9bd620, 0x18181a], ['Violet', 1500, 0x8e4ad8, 0xffb02e], ['Gold', 2500, 0xf2c230, 0x101012]];
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable or full */ } } };
@@ -47,6 +52,12 @@ function banner(text, cp) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
+function sign(text) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128; const x = c.getContext('2d');
+  x.fillStyle = '#ff8a1e'; x.fillRect(0, 0, 512, 128); x.fillStyle = '#111'; x.fillRect(8, 8, 496, 112); x.fillStyle = '#ff8a1e'; x.fillRect(16, 16, 480, 96);
+  x.font = 'bold 60px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#111'; x.fillText(text, 256, 66);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}.${Math.floor((t * 10) % 10)}`;
 
 /**
@@ -98,6 +109,22 @@ export class Race {
     for (const z of [-0.56, 0.56]) { const w = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.04, 8, 22), gm); w.rotation.y = Math.PI / 2; w.position.set(0, 0.36, z); this.ghostG.add(w); }
     const gf = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 1.0), gm); gf.position.set(0, 0.72, 0); gf.rotation.x = -0.25; this.ghostG.add(gf);
     this.ghostG.visible = false; this.ghostG.renderOrder = 5; scene.add(this.ghostG);
+    // shortcut studs: orange, so the risky line reads differently from the main trail's white
+    this.sstN = 900;
+    this.sstuds = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.025, 0.06).translate(0, 0.014, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, toneMapped: false }), this.sstN);
+    this.sstuds.frustumCulled = false; this.sstuds.visible = false; this.sstuds.count = 0; scene.add(this.sstuds);
+    // orange marker wands down both sides of a shortcut: you read the line from a long way back
+    const wg = new THREE.CylinderGeometry(0.025, 0.03, 1.0, 6).translate(0, 0.5, 0), wt = new THREE.CylinderGeometry(0.045, 0.045, 0.22, 8).translate(0, 0.92, 0);
+    const merged = new THREE.BufferGeometry(); { const a = wg.toNonIndexed(), b2 = wt.toNonIndexed(); const n0 = a.attributes.position.count, n1 = b2.attributes.position.count;
+      const pos = new Float32Array((n0 + n1) * 3), nor = new Float32Array((n0 + n1) * 3), col = new Float32Array((n0 + n1) * 3);
+      pos.set(a.attributes.position.array, 0); pos.set(b2.attributes.position.array, n0 * 3); nor.set(a.attributes.normal.array, 0); nor.set(b2.attributes.normal.array, n0 * 3);
+      for (let i = 0; i < n0 + n1; i++) { const top = i >= n0; col[i * 3] = top ? 1 : 0.9; col[i * 3 + 1] = top ? 0.42 : 0.9; col[i * 3 + 2] = top ? 0.05 : 0.88; }
+      merged.setAttribute('position', new THREE.BufferAttribute(pos, 3)); merged.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); merged.setAttribute('color', new THREE.BufferAttribute(col, 3)); }
+    this.wands = new THREE.InstancedMesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: 0x401400 }), 160);
+    this.wands.count = 0; this.wands.visible = false; this.wands.castShadow = true; this.wands.frustumCulled = false; scene.add(this.wands);
+    this.trickEl = document.getElementById('trick'); this.paceEl = null;
+    player.onTrick = (e) => this._trick(e);
+    player.onNearMiss = () => { if (this.state === 'run') { this.flow = Math.min(1, this.flow + 0.012); this.nearMiss = (this.nearMiss || 0) + 1; } };
     this.flow = 0; this.tourPts = {}; this.sectEl = document.getElementById('sect'); this.flowEl = document.getElementById('flow');
     this.state = 'off'; this.el = document.getElementById('race'); this.big = document.getElementById('racebig'); this.res = document.getElementById('results');
     this.len = LEN; this._c = {}; this.board = document.getElementById('board');
@@ -105,8 +132,14 @@ export class Race {
 
   /** segment n starts where the last one finished; a won segment makes the next one 5% harder, anything else repeats the pace */
   setSegment(n, mul) { this.seg = n; this.legMul = mul; Z0 = 0; if (n % TOUR_LEGS === 0) this.tourPts = {}; }   // every leg is in a fresh world, starting at its origin
-  nextSegment(won) { this.setSegment(this.seg + 1, this.legMul * (won ? 1.05 : 1)); }
-  restartCourse() { this.setSegment(0, 1); this.total = 0; }
+  nextSegment(won) { this._lastLeg = null; this.setSegment(this.seg + 1, this.legMul * (won ? 1.05 : 1)); }
+  /** ride this leg again: same course, same rivals' pace; a finished leg's points come off the tour so the retry replaces them */
+  retryLeg() {
+    const L = this._lastLeg; this._lastLeg = null;
+    if (L) { for (const k in L.tour) this.tourPts[k] = (this.tourPts[k] || 0) - L.tour[k]; this.total = (this.total || 0) - L.pts; }
+    this.setSegment(this.seg, this.legMul);
+  }
+  restartCourse() { this._lastLeg = null; this.setSegment(0, 1); this.total = 0; }
 
   /** rival pace: 0.94 easy, 1 normal, 1.06 hard */
   /** difficulty shapes the ride itself: easy forgives (strong trail assist, wide free buffer, grippy), hard asks for a clean line */
@@ -121,7 +154,7 @@ export class Race {
     for (const r of this.racers) { r.alive = false; r.g.visible = false; }
     for (const r of this.racers) if (r.tag) r.tag.visible = false;
     this.player.shoulder = 0; this.player.slideOut = false; this.player.cap = 1; this._sk0 = -99; if (this.stakes) this.stakes.visible = false;
-    this.group.clear(); this.cps = []; this.player.boost = 1; this.player.secMul = 1; this.player.surgeT = 0; this.player.surge = 0; this.ghostG.visible = false; document.body.classList.remove('boost-ready');
+    this.group.clear(); this.cps = []; this.sstuds.visible = false; this.sstuds.count = 0; this.wands.visible = false; this.wands.count = 0; this.player.boost = 1; this.player.secMul = 1; this.player.surgeT = 0; this.player.surge = 0; this.ghostG.visible = false; document.body.classList.remove('boost-ready');
     if (this.sectEl) this.sectEl.classList.remove('on');
     if (this.board) this.board.style.display = 'none';
     if (this.el) this.el.style.display = 'none';
@@ -153,6 +186,8 @@ export class Race {
     this._arch(field, Z0 + 4, 'START'); this._arch(field, Z0 + LEN, 'FINISH');
     const step = CP_MILES * 1609.34;
     for (let k = 1; Z0 + k * step < LEN - 400; k++) { this._arch(field, Z0 + k * step, `MILE ${k * CP_MILES}`, true); this.cps.push({ u: Z0 + k * step, k, mile: k * CP_MILES, pt: null, rt: [] }); }
+    this._shortcuts(field);
+    this.style = 0; this.tricks = 0; this.bails = 0; this.nearMiss = 0; this.shortTaken = 0; this.shortClean = 0; this.shortFell = 0; this._spDone = new Set(); this._spAnn = new Set(); this._fallT = 0;
     this.flow = 0.34; this._flowK = -1; this.secKind = 'flow'; this.rec = []; this._recT = 0; this.crashes = 0; this._evT = 14; this._airT = 0; this._airAt = -9; this.src = {}; this._cl = 0; this.boosts = 0; this._nemDone = false;
     this.nem = store.get('nem', null); if (!this.racers.some((r) => r.name === this.nem)) this.nem = null;
     this.ghostKey = `gh:${field.bid}:${field.seed}:${this.tier ?? 1}`; this.ghost = store.get(this.ghostKey, null); if (!this.ghost || !Array.isArray(this.ghost.d)) this.ghost = null;
@@ -179,11 +214,15 @@ export class Race {
     if (this.state === 'off') return;
     const p = this.player.pos, f = this.field;
     let c = f.corridorAt(0, p.z, this._c);
-    const al = (p.x - c.x) * c.tx + (p.z - c.z) * c.tz;
-    const u1 = p.z + al * c.tz; c = f.corridorAt(0, u1, this._c);
-    const BUF = this.buf || BUF0;
+    let al = (p.x - c.x) * c.tx + (p.z - c.z) * c.tz;
+    let u1 = p.z + al * c.tz; c = f.corridorAt(0, u1, this._c);
+    this.pLat = (p.x - c.x) * -c.tz + (p.z - c.z) * c.tx;     // across the main trail (rivals and the ghost work in these terms)
+    // inside a split, the rider is held to whichever line they are nearest: the main trail or the shortcut
+    const inSplit = !!f.splitAt(p.z), br = this.player.branch || 0;
+    if (br) { c = f.lineAt(1, p.z, this._c); al = (p.x - c.x) * c.tx + (p.z - c.z) * c.tz; u1 = p.z + al * c.tz; c = f.lineAt(1, u1, this._c); }
+    const BUF = br ? 1.2 : this.buf || BUF0;   // the shortcut is narrow: there is no free run-off beside it
     const nx = -c.tz, nz = c.tx, lat = (p.x - c.x) * nx + (p.z - c.z) * nz, lim = c.half + BUF + 2.4;
-    this.pLat = lat;
+    this._gapTick(br, c);
     const pl = this.player, v = pl.vel, over = Math.abs(lat) - c.half - BUF, s = Math.sign(lat);
     // rough shoulder: past the trail's edge the ground gets loose and you bleed speed gradually, then a soft wall holds you in
     pl.shoulder = smooth01(over / 0.8);   // loose ground: a third of your speed gone within a metre of leaving the trail
@@ -206,7 +245,7 @@ export class Race {
         this.respawns = (this.respawns || 0) + 1;
         this._offT = 0;
         const dir = (-Math.sin(pl.yaw) * c.tx - Math.cos(pl.yaw) * c.tz) >= 0 ? 1 : -1;
-        p.x = c.x; p.z = c.z;
+        p.x = c.x; p.z = c.z; pl.branch = br;
         const gy = this.world?.groundAt ? this.world.groundAt(p.x, p.z) : p.y; p.y = gy;
         pl.yaw = Math.atan2(-c.tx * dir, -c.tz * dir); pl.vel.set(0, 0, 0); pl.speed = 0; pl.vy = 0; pl.grounded = true;
         pl.shoulder = 0; pl.drift = 0; pl.steerS = 0; pl.trauma = 0; pl.inWater = false;
@@ -215,7 +254,7 @@ export class Race {
         return;
       }
     }
-    if (Math.abs(lat) > lim) {
+    if (Math.abs(lat) > lim && !inSplit) {   // (no wall between the two lines of a split: leaving both just puts you back on one)
       const push = lat - s * lim;
       p.x -= nx * push; p.z -= nz * push;
       const vn = v.x * nx + v.z * nz;
@@ -254,7 +293,7 @@ export class Race {
           this.state = 'run'; this.t = 0; this.input.started = true; this.input.gear = Math.max(this.input.gear, 2.5);
           for (const r of this.racers) r.go = true;
           setTimeout(() => { this.big.style.opacity = 0; }, 700);
-          setTimeout(() => { if (this.state === 'run') this.toast(this.nem ? `${this.nem} beat you last leg - get even` : 'Slide, draft and jump to charge BOOST - tap to fire it'); }, 1800);
+          setTimeout(() => { if (this.state === 'run') this.toast(this.nem ? `${this.nem} beat you last leg - get even` : 'Slides, drafts, gaps and air tricks charge BOOST - flick mid-air for a trick, tap to boost'); }, 1800);
         }
       }
     } else if (this.state === 'run') {
@@ -303,13 +342,101 @@ export class Race {
     const kind = sec.k > 0.5 ? sec.kind : 'flow';
     if (kind !== this.secKind) {
       this.secKind = kind;
-      if (kind !== 'flow') {
+      if (kind !== 'flow' && kind !== 'split') {
         const fin = sec.s && sec.s.final;
         this._announce(fin ? 'SPRINT FINISH' : kind === 'single' && this.field.biome.roadHalf ? 'CHICANE' : SEC[kind].name, fin ? 'Everything you have left' : SEC[kind].tip);
       }
     }
     const m = SEC[sec.kind]?.mul || 1; p.secMul = m > 1 ? 1 + (m - 1) * sec.k : 1;
+    // a shortcut coming up: say which way the main line goes, and that the straight line jumps a gap
+    const ahead = this.field.splitAt(prog + Z0 + 75);
+    if (ahead && !this._spAnn.has(ahead.u0) && ahead.u0 - (prog + Z0) > 20) { this._spAnn.add(ahead.u0); this._announce('SHORTCUT AHEAD', `Trail swings ${ahead.side > 0 ? 'left' : 'right'} · straight on = gap jump`); }
   }
+
+  /** shortcut gap: taking the line, clearing the gap (boost), or coming up short (back on the line past the gap, from a standstill) */
+  _gapTick(br, c) {
+    if (this.state !== 'run') return;
+    const f = this.field, pl = this.player, p = pl.pos, sp = f.splitAt(p.z);
+    if (!sp) return;
+    const q = p.z - f.gapU(sp), onS = br && Math.abs(p.x - f.shortX(p.z)) < 3.4;
+    br = onS;
+    if (br && q > -40 && q < -GAP_W && !this._spDone.has('t' + sp.u0)) { this._spDone.add('t' + sp.u0); this.shortTaken++; this.toast('Shortcut! Line up the kicker'); }
+    if (br && pl.grounded && q > -GAP_W - 0.1 && q < GAP_W + 0.2 && p.y < f.gapDeck(p.z) - 0.8) {           // down in the trench (or scrabbling up its far wall)
+      this._fallT += this._dt || 0.008;
+      if (this._fallT > 0.12 && !this._spDone.has('f' + sp.u0)) {
+        this._spDone.add('f' + sp.u0); this._spDone.add('c' + sp.u0); this.shortFell++; this._fallT = 0; if (!this._spDone.has('t' + sp.u0)) { this._spDone.add('t' + sp.u0); this.shortTaken++; }
+        const u = f.gapU(sp) + 12.5, x = f.shortX(u); p.set(x, f.height(x, u), u);
+        const e = 1.5, dc = (f.shortX(u + e) - f.shortX(u - e)) / (2 * e); pl.yaw = Math.atan2(-dc, -1);
+        pl.vel.set(0, 0, 0); pl.speed = 0; pl.vy = 0; pl.grounded = true; pl.drift = 0; pl.steerS = 0; pl.trauma = 0.6; pl.relaunch = 1; this.input.gear = Math.max(this.input.gear, 2.5);
+        this.audio.crash?.(0.7); pl.onHit?.(0.7); this.toast('Came up short!');
+      }
+    } else this._fallT = 0;
+    if (br && pl.grounded && q > GAP_W + 0.5 && q < 80 && this._spDone.has('t' + sp.u0) && !this._spDone.has('c' + sp.u0)) {
+      this._spDone.add('c' + sp.u0); this.shortClean++; this.flow = Math.min(1, this.flow + 0.1); (this.src || (this.src = {})).gap = (this.src.gap || 0) + 0.1;
+      this._callout('GAP CLEARED', '+boost', '#7dffb0'); this.audio.trick?.(2);
+    }
+  }
+
+  /** big centre call-out for tricks and gaps */
+  _callout(title, sub = '', col = '#fff') {
+    const el = this.trickEl; if (!el) return;
+    el.innerHTML = `<b style="color:${col}">${title}</b>${sub ? `<span>${sub}</span>` : ''}`;
+    el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+    clearTimeout(this._coT); this._coT = setTimeout(() => el.classList.remove('pop'), 1300);
+  }
+
+  /** tricks: starting one names it; landing it pays boost and style points, more for combos; landing mid-trick is a bail */
+  _trick(e) {
+    const racing = this.state === 'run';
+    if (e.start) { this._callout(TRICKS[e.start].name, '', '#ffe08a'); return; }
+    if (e.bail) { this.bails = (this.bails || 0) + 1; this._callout('BAILED!', 'finish the trick before you land', '#ff6a5a'); this.audio.bail?.(); return; }
+    if (!e.land || !e.land.length) return;
+    const list = e.land, n = list.length, mult = 1 + 0.5 * (n - 1);
+    const hist = this._thist || (this._thist = []);
+    let val = 0, pts = 0;
+    list.forEach((k, i) => { const T = TRICKS[k], stale = hist.slice(-3).includes(k) ? 0.6 : 1; val += T.val * stale; pts += T.pts * stale; hist.push(k); if (hist.length > 8) hist.shift(); });
+    if (e.sketchy) { val *= 0.5; pts *= 0.5; }
+    val *= mult; pts = Math.round(pts * mult);
+    const names = list.map((k) => TRICKS[k].name), title = n > 1 ? names.join(' + ') : names[0];
+    if (racing) { this.flow = Math.min(1, this.flow + val); (this.src || (this.src = {})).trick = (this.src.trick || 0) + val; this.style += pts; this.tricks += n; }
+    this._callout(e.sketchy ? `SKETCHY ${title}` : title, `${n > 1 ? `x${mult.toFixed(1)} COMBO · ` : ''}+${pts} style${racing ? ' · +boost' : ''}`, e.sketchy ? '#ffb02e' : '#7dffb0');
+    this.audio.trick?.(n);
+    try { navigator.vibrate?.(20); } catch (err) { /* unsupported */ }
+  }
+
+  /** shortcut furniture: orange studs along both edges of each shortcut, a sign at each fork, a red line at the gap's lip */
+  _shortcuts(field) {
+    const m = new THREE.Matrix4(); let n = 0, nw = 0; const col = this._col;
+    for (const sp of field._sections ? field._sections() : []) {
+      if (sp.kind !== 'split') continue;
+      const gu = field.gapU(sp);
+      for (let u = sp.u0 + 8; u < sp.u1 - 6 && n < this.sstN - 8; u += 1.25) {
+        if (Math.abs(u - gu) < GAP_W + 0.1) continue;                    // nothing in the trench
+        const x = field.shortX(u);
+        for (const sd of [-1, 1]) { const xx = x + sd * 1.5; m.makeTranslation(xx, field.height(xx, u), u); this.sstuds.setMatrixAt(n, m); this.sstuds.setColorAt(n, col.setRGB(4, 1.1, 0.1)); n++; }
+      }
+      const lu = gu - GAP_W - 0.2;                                          // the lip: a red line across the take-off
+      for (let k = -3; k <= 3 && n < this.sstN; k++) { const xx = field.shortX(lu) + k * 0.45; m.makeTranslation(xx, field.height(xx, lu), lu); this.sstuds.setMatrixAt(n, m); this.sstuds.setColorAt(n, col.setRGB(4, 0.15, 0.1)); n++; }
+      for (let u = sp.u0 + 12; u < sp.u1 - 10 && nw < 160; u += 7) {   // wands, both sides
+        if (Math.abs(u - gu) < GAP_W + 6) continue;
+        const x = field.shortX(u);
+        for (const sd of [-1, 1]) { if (nw >= 160) break; const xx = x + sd * 2.1; m.makeTranslation(xx, field.height(xx, u) - 0.05, u); this.wands.setMatrixAt(nw++, m); }
+      }
+      const postM = new THREE.MeshStandardMaterial({ color: 0x202024, roughness: 0.6 });
+      const board = (text, w, h, x, u, y, ry = 0) => { const b = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: sign(text), side: THREE.DoubleSide, roughness: 0.7, emissive: 0x221000 })); b.position.set(x, y, u); b.rotation.y = ry; this.group.add(b); };
+      const post = (x, u, h) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, h, 8), postM); o.position.set(x, field.height(x, u) + h / 2, u); this.group.add(o); };
+      // sign at the fork, between the two lines
+      const su = sp.u0 + 20, xs = field.shortX(su), xm = field.trailAx(su), sx = (xs + xm) / 2, sy = field.height(sx, su);
+      board('SHORTCUT ▲ GAP', 3.6, 0.9, sx, su, sy + 2.3); post(sx - 1.2, su, 2.3); post(sx + 1.2, su, 2.3);
+      // gap boards either side of the take-off
+      for (const sd of [-1, 1]) { const u = gu - GAP_W - 1.5, x = field.shortX(u) + sd * 2.4, y = field.height(x, u); board('GAP', 1.1, 0.5, x, u, y + 1.45); post(x, u, 1.3); }
+    }
+    this.wands.count = nw; this.wands.instanceMatrix.needsUpdate = true; this.wands.visible = nw > 0;
+    this.sstuds.count = n; this.sstuds.instanceMatrix.needsUpdate = true; if (this.sstuds.instanceColor) this.sstuds.instanceColor.needsUpdate = true; this.sstuds.visible = n > 0;
+  }
+
+  /** medal times for this course and difficulty: [name, seconds, colour] for Ace, Gold, Silver, Bronze */
+  medals() { const tm = [0.94, 1, 1.06][this.tier ?? 1] * ({ barrington: 0.93 }[this.field?.bid] || 1); return MEDALS.map(([nm, v, c]) => [nm, LEN / (v * tm), c]); }   // the bike path's long flat run is a touch slower
 
   _announce(title, tip) {
     const el = this.sectEl; if (!el) return;
@@ -328,7 +455,7 @@ export class Race {
     const cl = this.run.cleans || 0; if (cl > this._cl) { f += 0.05 * (cl - this._cl); S.clean = (S.clean || 0) + 0.05 * (cl - this._cl); } this._cl = cl;
     f = Math.min(1, f);
     if (this.input.consumeBoost?.() && f >= 0.333 && (p.surgeT || 0) < 0.5) {
-      f -= 0.333; p.surgeT = 2.2; this.boosts++; p.trauma = Math.min(1, (p.trauma || 0) + 0.12);
+      f -= 0.333; p.surgeT = 2.2; this.boosts++; p.trauma = Math.min(1, (p.trauma || 0) + 0.12); p.fovKick = 11;
       if (this.audio.ctx && !this.audio.muted) { [330, 494, 740, 988].forEach((q, i) => this.audio._tone(q, i * 0.045, 0.22, 0.05, 'sawtooth')); this.audio.whoop?.(); }
       try { navigator.vibrate?.(30); } catch (e) { /* unsupported */ }
     }
@@ -579,9 +706,16 @@ export class Race {
     }
     const chip = (o, up) => o ? `<br><span class="gap" style="color:#${o.r.hex.toString(16).padStart(6, '0')}">${up ? '▲' : '▼'} ${o.r.name}${o.r.name === this.nem ? ' ★' : ''} ${Math.round(Math.abs(o.g) / 2) * 2} m</span>` : '';
     const chips = chip(ah, 1) + chip(bh, 0);
-    const key = `${pos}|${left.toFixed(1)}|${Math.floor(this.t * 5)}|${this.state}|${chips.length}|${ah ? Math.round(ah.g / 2) : ''}|${bh ? Math.round(bh.g / 2) : ''}`;
+    // medal pace: against the medal splits at this distance (from 150 m in)
+    let pace = '';
+    if (this.state === 'run' && prog > 150) {
+      const M = this.medals(), fr = prog / LEN; let i = M.findIndex((x) => this.t <= x[1] * fr);
+      if (i < 0) { const d = this.t - M[3][1] * fr; pace = `<br><span class="pace" style="color:#ff7a6a">BRONZE +${d.toFixed(1)}</span>`; }
+      else { const d = this.t - M[i][1] * fr; pace = `<br><span class="pace" style="color:${M[i][2]}">${M[i][0]} PACE ${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(1)}</span>`; }
+    }
+    const key = `${pos}|${left.toFixed(1)}|${Math.floor(this.t * 5)}|${this.state}|${chips.length}|${pace}|${ah ? Math.round(ah.g / 2) : ''}|${bh ? Math.round(bh.g / 2) : ''}`;
     if (key === this._k) return; this._k = key;
-    this.el.innerHTML = `<b>P${pos}</b><small>/${this.racers.length + 1}</small><br>${left.toFixed(1)} mi to go<br><span>${fmt(this.t)}</span>${`<br><em style="color:#ffcf7a">Leg ${this.seg % TOUR_LEGS + 1}/${TOUR_LEGS}${this.legMul > 1 ? ' · +' + Math.round((this.legMul - 1) * 100) + '%' : ''}</em>`}${chips}${this.draft > 0.25 ? '<br><em>DRAFT</em>' : ''}`;
+    this.el.innerHTML = `<b>P${pos}</b><small>/${this.racers.length + 1}</small><br>${left.toFixed(1)} mi to go<br><span>${fmt(this.t)}</span>${pace}${`<br><em style="color:#ffcf7a">Leg ${this.seg % TOUR_LEGS + 1}/${TOUR_LEGS}${this.legMul > 1 ? ' · +' + Math.round((this.legMul - 1) * 100) + '%' : ''}</em>`}${chips}${this.draft > 0.25 ? '<br><em>DRAFT</em>' : ''}`;
     this._board(prog);
   }
 
@@ -633,6 +767,7 @@ export class Race {
     // score = placement tier + speed bonus against the course record (per world and difficulty) + clean-riding extras
     const place = me.pts - me.extra, mph = LEN / me.t * 2.23694, rec = this._record(mph);
     me.pts += rec.bonus;
+    const style = Math.min(40, this.style || 0); me.pts += style;
     // nemesis: whoever finished right in front of you last leg. Beat them for a bonus; whoever is right in front now is next
     let extraNote = '';
     if (this.nem) { const nr = rows.find((r) => r.name === this.nem); if (nr && me.place < nr.place) { me.pts += 15; extraNote += ` · Nemesis ${this.nem} beaten <b>+15</b>`; } }
@@ -644,7 +779,7 @@ export class Race {
     // daily course: one shared course a day, best time kept
     if (this.daily) { const k = `daily:${this.daily}:${this.tier ?? 1}`, old = store.get(k, 0); if (!old || this.t < old) store.set(k, +this.t.toFixed(2)); ghostNote += `  ·  daily best ${fmt(old && old < this.t ? old : this.t)}`; }
     // tour: points carry across five legs; the last leg ends on the podium
-    for (const r of rows) { const k = r.me ? 'You' : r.name; this.tourPts[k] = (this.tourPts[k] || 0) + r.pts; }
+    const legTour = {}; for (const r of rows) { const k = r.me ? 'You' : r.name; this.tourPts[k] = (this.tourPts[k] || 0) + r.pts; legTour[k] = r.pts; }
     const legNo = this.seg % TOUR_LEGS + 1, st = Object.entries(this.tourPts).sort((a, b) => b[1] - a[1]), myRank = st.findIndex((x) => x[0] === 'You') + 1;
     const tourDone = legNo === TOUR_LEGS, tourBonus = tourDone ? [100, 60, 40][myRank - 1] || 0 : 0;
     const tEl = this.res.querySelector('.tour');
@@ -653,12 +788,23 @@ export class Race {
       : `Tour after leg ${legNo}/${TOUR_LEGS}: ${st.slice(0, 3).map((x, i) => `${i + 1} ${x[0]} ${x[1]}`).join(' · ')}${myRank > 3 ? ` · ${myRank} You ${this.tourPts.You}` : ''}`;
     this.tourDone = tourDone;
     this.total = (this.total || 0) + me.pts + tourBonus;
+    this._lastLeg = tourDone ? null : { tour: legTour, pts: me.pts };
+    // medals: Ace / Gold / Silver / Bronze times for this course; the best one you have won is kept
+    const M = this.medals(), mi = M.findIndex((x) => this.t <= x[1]), mk = `md:${this.field.bid}:${this.field.seed}:${this.tier ?? 1}`, old = store.get(mk, 9);
+    if (mi >= 0 && mi < old) store.set(mk, mi);
+    const best = Math.min(old, mi < 0 ? 9 : mi), tgt = mi < 0 ? 3 : mi - 1;
+    const mEl = this.res.querySelector('.medals');
+    if (mEl) mEl.innerHTML = M.slice().reverse().map((x, j) => { const i = 3 - j; return `<span class="m ${i === mi ? 'won' : ''} ${i >= mi && mi >= 0 ? 'got' : ''}" style="--c:${x[2]}"><b>${x[0]}</b>${fmt(x[1])}</span>`; }).join('')
+      + `<div class="mnext">${mi === 0 ? 'ACE TIME - unbeatable riding' : `${(this.t - M[tgt][1]).toFixed(1)} s from <b style="color:${M[tgt][2]}">${M[tgt][0]}</b> - retry?`}${best < 9 && best < (mi < 0 ? 9 : mi) ? ` · course best ${M[best][0].toLowerCase()}` : ''}</div>`;
+    this.medalIdx = mi;
+    const sx = this.res.querySelector('.extras');
+    if (sx) sx.innerHTML = `Shortcuts <b>${this.shortClean}/${this.shortTaken}</b>${this.shortFell ? ` (${this.shortFell} short)` : ''} · Tricks <b>${this.tricks}</b>${this.bails ? ` · ${this.bails} bailed` : ''} · Near misses <b>${this.nearMiss}</b>`;
     // lifetime points unlock bike paint
     { const b0 = bank(), b1 = b0 + me.pts + tourBonus; store.set('bank', b1); const un = PAINTS.filter((x) => x[1] > b0 && x[1] <= b1).map((x) => x[0]); const nx = PAINTS.find((x) => x[1] > b1);
       extraNote += `<br>Lifetime <b>${b1}</b>${un.length ? ` · <b>Unlocked ${un.join(', ')} paint!</b>` : nx ? ` · ${nx[1] - b1} to ${nx[0]} paint` : ''}`; }
     const top = rows.slice().sort((a, b) => b.pts - a.pts), champ = top[0], mine = top.indexOf(me) + 1;
     const sc = this.res.querySelector('.score');
-    if (sc) sc.innerHTML = `Placement <b>${place}</b> · Speed <b>+${rec.bonus}</b> (${mph.toFixed(1)} mph${rec.note ? ' · ' + rec.note : ''}) · Clean <b>${me.extra >= 0 ? '+' : ''}${me.extra}</b><br>Leg score <b>${me.pts}</b> · Run total <b>${this.total}</b>${extraNote}`;
+    if (sc) sc.innerHTML = `Placement <b>${place}</b> · Speed <b>+${rec.bonus}</b> (${mph.toFixed(1)} mph${rec.note ? ' · ' + rec.note : ''}) · Clean <b>${me.extra >= 0 ? '+' : ''}${me.extra}</b> · Style <b>+${style}</b><br>Leg score <b>${me.pts}</b> · Run total <b>${this.total}</b>${extraNote}`;
     this.res.querySelector('.msg').textContent = (pos === 1 ? 'You won the segment!' : pos <= 3 ? `Podium finish - ${o}` : `Finished ${o} of ${n}`) + (champ === me ? '  ·  Top score ★' : `  ·  ${ord(mine)} on points`);
     const tbl = this.res.querySelector('.tbl');
     const shown = rows.filter((r) => r.place <= 5 || r.me);

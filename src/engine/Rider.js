@@ -36,6 +36,7 @@ export class Rider {
     this.mode = opts.mode || 'lead';                      // 'lead' = the rider you chase; 'friend' = rides alongside, drifting back and forward
     this.rel0 = opts.rel ?? 14; this.off = opts.off ?? 0; this.amp = opts.amp ?? 10; this.w = opts.w ?? 0.14; this.ph = opts.ph ?? 0; this.tt = 0;
     const MAT = { ...MAT0, jersey: mk(opts.color ?? 0x1f9bb0, 0.85), helmet: mk(opts.helmet ?? 0xf2f2ee, 0.5) };
+    if (opts.frame != null) MAT.frame = this.frameMat = mk(opts.frame, 0.32, 0.45);
     this.tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.02, 0.02) });
     const g = this.g = new THREE.Group(); g.visible = false; scene.add(g);
     this.rig = new THREE.Group(); this.rig.position.y = 0.03; g.add(this.rig);   // pitches/rolls with the bike; lifted so the tyre's belly sits on the ground
@@ -202,6 +203,7 @@ export class Rider {
     this.body.position.set(0, hip.y - 0.02, hip.z + 0.02); this.body.rotation.x = torsoPitch;
     const shoulder = new THREE.Vector3(0, hip.y + Math.cos(torsoPitch) * 0.5 - 0.02, hip.z + Math.sin(torsoPitch) * 0.5);
     const grip = [new THREE.Vector3(-0.3, 1.03, 0.47), new THREE.Vector3(0.3, 1.03, 0.47)];
+    if (this.handsUp > 0.001) { const u = this.handsUp; grip[0].lerp(c.set(-0.62, 1.5, 0.05), u); grip[1].lerp(a.set(0.62, 1.5, 0.05), u); }   // no-hander: arms out wide
     for (let i = 0; i < 2; i++) {
       const sx = i ? 0.15 : -0.15, ph = this.crank + (i ? Math.PI : 0);
       const px = sx, py = 0.34 + Math.sin(ph) * 0.17 * (this.air ? 0 : 1), pz = Math.cos(ph) * 0.17 * (this.air ? 0 : 1);
@@ -221,4 +223,22 @@ export class Rider {
   }
 
   clear() { this.alive = false; this.g.visible = false; }
+
+  /** the player's own bike and rider, seen from the chase camera: posed from the player's state each frame */
+  mirror(pl, field, dt, x, y, z) {
+    this.g.visible = true;
+    const h = pl.yaw + Math.PI, sh = Math.sin(h), ch = Math.cos(h);
+    let pitchT = null;
+    if (pl.grounded) { const gf = field.height(x + sh * 0.62, z + ch * 0.62), gr = field.height(x - sh * 0.58, z - ch * 0.58); pitchT = -Math.atan2(gf - gr, 1.2); }
+    const want = pitchT !== null ? pitchT : clamp(-pl.vy * 0.04, -0.3, 0.3);
+    this.pitchS = lerp(this.pitchS || 0, want, 1 - Math.exp(-(pitchT !== null ? 20 : 6) * dt));
+    this.g.position.set(x, y + 0.03, z); this.g.rotation.y = h;
+    const k = pl.trickK || 0, kd = pl.trickKind, wh = kd === 'L' ? 1 : kd === 'R' ? -1 : 0;
+    this.rig.rotation.set(this.pitchS, wh * 0.9 * k + (kd === 'D' ? 0.3 * k : 0), (pl.leanS || 0) + Math.sin((pl._t || 0) * 9.5) * 0.15 * Math.min(1, pl.wobble || 0) - wh * 0.5 * k - (kd === 'D' ? 1.1 * k : 0));
+    this.speed = pl.speed; this.air = !pl.grounded;
+    const spin = (pl.speed / 0.385) * dt; this.wf.rotation.x -= spin; this.wr.rotation.x -= spin;
+    this.crank += dt * (this.air ? 0.5 : pl.speed * 1.4);
+    this.handsUp = kd === 'U' ? k : 0;
+    this._pose(this.air ? 0.1 : 0);
+  }
 }

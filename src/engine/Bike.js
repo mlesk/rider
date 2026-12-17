@@ -124,12 +124,12 @@ export class BikeRig {
     const panel = mat({ color: 0x4a4b52, roughness: 0.55, metalness: 0.1 });
     const hoseM = mat({ color: 0x0e0e10, roughness: 0.5, metalness: 0.1 });
     const V = (x, y, z) => new THREE.Vector3(x, y, z);
-    const add = (geo, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); G.add(o); return o; };
+    const add = (geo, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); (this._tgt || G).add(o); return o; };
     // capsule between two points
     const seg = (a, b, r, m) => {
       const d = b.clone().sub(a), L = d.length();
       const o = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.001, L), 4, 10), m);
-      o.position.copy(a).addScaledVector(d, 0.5); o.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize()); G.add(o); return o;
+      o.position.copy(a).addScaledVector(d, 0.5); o.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize()); (this._tgt || G).add(o); return o;
     };
     const tube = (pts, rad, m, sides = 14) => {
       const gb = new GeoBuilder(); gb.tube(pts, rad, sides, 1); return add(gb.build(), m);
@@ -174,7 +174,8 @@ export class BikeRig {
       add(new THREE.TubeGeometry(hp, 40, 0.0028, 6), hoseM);
       const hp2 = new THREE.CatmullRomCurve3([V(sp.x, sp.y - 0.024, sp.z - 0.01), V(sx * 0.16, BY - 0.01, -0.12), V(sx * 0.05, BY - 0.03, -0.13), V(sx * 0.015, BY - 0.2, -0.01)]);
       add(new THREE.TubeGeometry(hp2, 32, 0.0024, 6), hoseM);
-      this._hand(sx, barAt, seg, add, V, glove, panel, blueM);
+      const hg = new THREE.Group(); G.add(hg); (this.handG || (this.handG = {}))[sx] = hg; this._tgt = hg;   // each hand in its own group, so it can let go for a no-hander
+      this._hand(sx, barAt, seg, add, V, glove, panel, blueM); this._tgt = null;
     }
   }
 
@@ -236,5 +237,13 @@ export class BikeRig {
     this.tilt = (this.tilt || 0) + (tilt - (this.tilt || 0)) * Math.min(1, dt * 6);
     this.group.rotation.x = this.tilt;
     this.group.position.y += this.tilt * 0.25;
+    // air tricks: the bike swings out (whip), lies over flat (tabletop), or the hands come off the bars (no-hander)
+    const tk = this.trickK || 0, kd = this.trickKind;
+    const whip = kd === 'L' ? 1 : kd === 'R' ? -1 : 0;
+    this.group.rotation.y = whip * 0.75 * tk + (kd === 'D' ? 0.35 * tk : 0);
+    this.group.rotation.z = whip * 0.55 * tk + (kd === 'D' ? 1.05 * tk : 0);
+    this.group.position.x += whip * -0.12 * tk + (kd === 'D' ? -0.1 * tk : 0);
+    const hu = kd === 'U' ? tk : 0;
+    if (this.handG) for (const sx of [-1, 1]) { const h = this.handG[sx]; h.position.set(-sx * 0.2 * hu, 0.25 * hu, 0.08 * hu); h.rotation.set(-0.6 * hu, sx * 0.4 * hu, -sx * 0.5 * hu); }
   }
 }

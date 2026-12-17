@@ -21,6 +21,7 @@ export class Input {
       if (e.code === 'Space') this.jumpPressed = true;
       if (e.code === 'KeyF' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.boostPressed = true;
       if (e.code === 'KeyB') this.bikePressed = true;
+      if (this.air) { const t = { KeyQ: 'L', KeyE: 'R', KeyX: 'D', KeyZ: 'U' }[e.code]; if (t) this.trickPressed = t; }   // in the air: Q/E whips, X tabletop, Z no-hander
       this.onKey?.(e);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -53,7 +54,7 @@ export class Input {
     if (!ui) return;
     ui.style.display = 'block';
     const stick = ui.querySelector('.stick'), knob = ui.querySelector('.knob');
-    const gearBtn = ui.querySelector('.btn-run'), jumpBtn = ui.querySelector('.btn-jump'), climbBtn = ui.querySelector('.btn-climb'), bikeBtn = ui.querySelector('.btn-bike'), nightBtn = ui.querySelector('.btn-night'), worldBtn = ui.querySelector('.btn-world'), boostBtn = ui.querySelector('.btn-boost');
+    const gearBtn = ui.querySelector('.btn-run'), jumpBtn = ui.querySelector('.btn-jump'), climbBtn = ui.querySelector('.btn-climb'), bikeBtn = ui.querySelector('.btn-bike'), nightBtn = ui.querySelector('.btn-night'), worldBtn = ui.querySelector('.btn-world'), boostBtn = ui.querySelector('.btn-boost'), retryBtn = ui.querySelector('.btn-retry'), camBtn = ui.querySelector('.btn-cam');
     gearBtn.style.display = 'none';                       // speed is set by dragging, no button
     this.ctrl = { x: 0, rate: 0, active: false }; this.started = false; this.gear = 1;
     let stickId = null, lookId = null, lx = 0, ly = 0, ox = 0, oy = 0;
@@ -66,9 +67,19 @@ export class Input {
     // jump = a quick flick up with the riding finger: >= 45 px upward inside ~150 ms. A slow drag up is still the throttle.
     const flick = (t) => {
       const now = performance.now();
-      hist.push({ t: now, y: t.clientY, g: this.gear });
+      hist.push({ t: now, x: t.clientX, y: t.clientY, g: this.gear });
       while (hist.length && now - hist[0].t > 160) hist.shift();
-      const a = hist[0], up = a.y - t.clientY, dt = Math.max(1, now - a.t);
+      const a = hist[0], up = a.y - t.clientY, side = t.clientX - a.x, dt = Math.max(1, now - a.t);
+      // airborne: a quick flick in any direction is a trick (left/right whip, down tabletop, up no-hander)
+      if (this.air && now - lastFlick > 260) {
+        const ax = Math.abs(side), ay = Math.abs(up), mx = Math.max(ax, ay), dom = mx > 1.6 * Math.min(ax, ay);
+        if (dom && mx > 58 && mx / dt > 0.85 && dt < 140) {   // a deliberate snap of the finger, not a steering correction
+          lastFlick = now; this.trickPressed = ax > ay ? (side < 0 ? 'L' : 'R') : (up > 0 ? 'U' : 'D');
+          this.gear = a.g; ox = t.clientX; oy = t.clientY; hist = [];   // re-centre: holding the finger there afterwards is neither a steer nor a throttle
+          return true;
+        }
+        return false;
+      }
       if (up > 45 && up / dt > 0.42 && now - lastFlick > 320) {
         lastFlick = now; this.jumpPressed = true;
         this.gear = a.g;                     // the flick doesn't count as throttle
@@ -92,6 +103,8 @@ export class Input {
         if (t.target === boostBtn) { this.boostPressed = true; continue; }
         if (t.target === nightBtn) { this.onNight?.(); continue; }
         if (t.target === worldBtn) { this.onWorld?.(); continue; }
+        if (t.target === retryBtn) { this.onRetry?.(); continue; }
+        if (t.target === camBtn) { this.onCam?.(); continue; }
         if (stickId === null) {
           ox = t.clientX; oy = t.clientY; this.ctrl.active = true; this.started = true;
           stick.style.left = `${ox}px`; stick.style.top = `${oy}px`; stick.style.bottom = 'auto'; stick.style.transform = 'translate(-50%,-50%)'; stick.style.opacity = 0.6;
@@ -149,5 +162,6 @@ export class Input {
   consumeBike() { const j = this.bikePressed; this.bikePressed = false; return j; }
   consumeClimb() { const j = this.climbPressed; this.climbPressed = false; return j; }
   consumeBoost() { const j = this.boostPressed; this.boostPressed = false; return j; }
+  consumeTrick() { const j = this.trickPressed; this.trickPressed = null; return j; }
   consumeJump() { const j = this.jumpPressed; this.jumpPressed = false; return j; }
 }
