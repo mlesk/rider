@@ -86,13 +86,24 @@
     #race .gap { font-size: 12px; font-weight: 700; }
     #results .tour { font-size: 12.5px; margin: 0 0 12px; color: #ffe2b8; } #results .pod b { color: #ffb02e; letter-spacing: .1em; } #results .steps { display: flex; gap: 6px; justify-content: center; align-items: flex-end; margin-top: 8px; }
     #results .steps span { width: 84px; padding: 6px 2px; border-radius: 8px 8px 0 0; background: rgba(255,176,46,.22); border: 1px solid rgba(255,200,130,.5); font-size: 13px; } #results .steps span i { display: block; font-style: normal; font-weight: 800; font-size: 20px; color: #ffb02e; } #results .steps span small { display: block; opacity: .75; }
+    #trick { position: fixed; left: 50%; top: 41%; transform: translate(-50%, 0) scale(.9); z-index: 6; pointer-events: none; text-align: center; opacity: 0; transition: opacity .3s, transform .3s; text-shadow: 0 3px 14px rgba(0,0,0,.9); white-space: nowrap; }
+    #trick.pop { opacity: 1; transform: translate(-50%, 0) scale(1); animation: tpop .35s ease-out; } @keyframes tpop { 0% { transform: translate(-50%, 0) scale(1.6); } 100% { transform: translate(-50%, 0) scale(1); } }
+    #trick b { display: block; font-size: 30px; font-weight: 900; letter-spacing: .12em; font-style: italic; } #trick span { font-size: 13px; letter-spacing: .1em; color: #fff; opacity: .92; }
+    #race .pace { font-weight: 700; letter-spacing: .08em; }
+    #results .medals { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin: -6px 0 12px; max-width: 420px; }
+    #results .medals .m { min-width: 72px; padding: 6px 6px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); font-size: 12px; font-variant-numeric: tabular-nums; opacity: .5; }
+    #results .medals .m b { display: block; color: var(--c); letter-spacing: .12em; font-size: 11px; } #results .medals .m.got { opacity: 1; border-color: var(--c); } #results .medals .m.won { background: color-mix(in srgb, var(--c) 28%, transparent); box-shadow: 0 0 14px var(--c); transform: scale(1.08); }
+    #results .medals .mnext { width: 100%; font-size: 14px; margin-top: 6px; } #results .extras { font-size: 12.5px; margin: -6px 0 12px; color: #ffe2b8; opacity: .9; } #results .extras b { color: #ffb02e; }
+    #results button#retry { background: rgba(255,150,50,.55); border-color: #ffcf7a; color: #fff; font-weight: 700; }
+    #touch-ui .btn-retry, #touch-ui .btn-cam { left: 12px; top: calc(40px + env(safe-area-inset-top)); width: auto; height: 30px; padding: 0 12px; border-radius: 15px; border-width: 1px; font-size: 11px !important; font-weight: 600; display: none; }
+    #touch-ui .btn-cam { left: 74px; } body.racing #touch-ui .btn-retry { display: block; } #touch-ui .btn-cam { display: block; } body:not(.racing) #touch-ui .btn-cam { left: 92px; }
     #results .steps .s0 { padding-top: 26px; } #results .steps .s1 { padding-top: 14px; }
     #daily-row { margin: 0 14px 10px; } #daily { padding: 7px 16px; border-radius: 16px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.05); color: #fff; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; } #daily.on { background: rgba(60,170,255,.4); border-color: #9fe4ff; }
     #paints { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; align-items: center; margin: 0 14px 8px; font-size: 11px; letter-spacing: .06em; } #paints span { opacity: .7; margin-right: 4px; }
     #paints button { padding: 5px 10px; border-radius: 14px; border: 2px solid var(--c); background: rgba(255,255,255,.06); color: #fff; font-size: 11px; } #paints button.on { background: var(--c); color: #111; font-weight: 700; } #paints button.lock { opacity: .4; border-style: dashed; }
     #touch-ui .btn-run.on { background: rgba(255,150,50,.55); }
   </style>
-  <script type="module" crossorigin src="./assets/index-De6tPndV.js"></script>
+  <script type="module" crossorigin src="./assets/index-BSJot3q1.js"></script>
 </head>
 <body>
   <canvas id="view"></canvas>
@@ -100,14 +111,14 @@
   <div id="hud"><div id="hud-text"></div><div id="stam"><i></i></div></div>
   <div id="top"><div class="off l" id="off-l">&#9664;<small id="off-lt"></small></div><div class="mid"><div class="spd"><span id="spd">0</span><small>MPH</small></div><div class="dst" id="dst">0.00 MI</div></div><div class="off r" id="off-r">&#9654;<small id="off-rt"></small></div></div>
   <div id="meters"><div class="m"><b>&#9889;</b><div class="bar" id="m-bat" style="--c:#4cff6a"><i></i></div></div><div class="coin">&#9679; <span id="m-coins">0</span></div><div class="combo" id="m-combo"></div></div>
-  <div id="race" style="display:none"></div><div id="sect"></div><div id="flow"><span><i></i></span><span><i></i></span><span><i></i></span><small>BOOST</small></div><div id="board"></div><div id="racebig"></div>
-  <div id="results"><div class="place"></div><div class="msg"></div><div class="time"></div><div class="score"></div><table class="tbl"></table><div class="tour"></div><table class="tbl lb"></table><div class="ask" style="font-size:17px;margin:2px 0 8px"></div><div><button id="cont">Continue</button><button id="again">Restart</button><button id="toroam">Free roam</button></div></div>
+  <div id="race" style="display:none"></div><div id="sect"></div><div id="flow"><span><i></i></span><span><i></i></span><span><i></i></span><small>BOOST</small></div><div id="board"></div><div id="racebig"></div><div id="trick"></div>
+  <div id="results"><div class="place"></div><div class="msg"></div><div class="time"></div><div class="medals"></div><div class="score"></div><div class="extras"></div><table class="tbl"></table><div class="tour"></div><table class="tbl lb"></table><div class="ask" style="font-size:17px;margin:2px 0 8px"></div><div><button id="retry">Retry leg</button><button id="cont">Continue</button><button id="again">Restart tour</button><button id="toroam">Free roam</button></div></div>
   <div id="toast"></div>
   <div id="wince"></div>
   <div id="prompt"></div>
   <div id="touch-ui">
     <div class="stick"><div class="knob"></div></div>
-    <button class="btn-world">WORLD</button><button class="btn-night">NIGHT</button><button class="btn-run">1x</button><button class="btn-jump">JUMP</button><button class="btn-boost">BOOST</button>
+    <button class="btn-world">WORLD</button><button class="btn-night">NIGHT</button><button class="btn-run">1x</button><button class="btn-jump">JUMP</button><button class="btn-boost">BOOST</button><button class="btn-retry">↺ RETRY</button><button class="btn-cam">CAM</button>
   </div>
   <div class="overlay" id="loading">
     <h1>Rider</h1>
@@ -121,7 +132,7 @@
     <div id="worlds"></div>
     <button class="go" id="go" style="display:none">Start</button>
     <div class="keys" id="keys" style="display:none">
-      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ride (S brakes) &nbsp; <kbd>E</kbd> speed 0x-5x &nbsp; <kbd>N</kbd> night &nbsp; <kbd>Space</kbd> jump &nbsp; <kbd>Shift</kbd> boost &nbsp; <kbd>Mouse</kbd> look<br />
+      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ride (S brakes) &nbsp; <kbd>E</kbd> speed 0x-5x &nbsp; <kbd>N</kbd> night &nbsp; <kbd>Space</kbd> jump &nbsp; <kbd>Shift</kbd> boost &nbsp; <kbd>Mouse</kbd> look<br /><kbd>Q</kbd><kbd>E</kbd><kbd>X</kbd><kbd>Z</kbd> tricks in the air &nbsp; <kbd>C</kbd> chase cam &nbsp; <kbd>R</kbd> retry leg<br />
       <kbd>1</kbd> golden mist &nbsp; <kbd>2</kbd> clear blue &nbsp; <kbd>3</kbd> overcast &nbsp; <kbd>B</kbd> next world &nbsp; <kbd>R</kbd> new map &nbsp; <kbd>M</kbd> mute &nbsp; <kbd>F3</kbd> stats
     </div>
   </div>
